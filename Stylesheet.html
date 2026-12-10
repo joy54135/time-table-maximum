@@ -17,4 +17,11 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .slot-danger { @apply bg-rose-50/50 dark:bg-rose-900/30 ring-2 ring-rose-400/50 ring-inset opacity-80; }
 .lesson-cell { @apply select-none; -webkit-user-drag: none; }
 }
+</style><style>
+/* スペース版 theme.css からの追加分（v17.5.0） */
+.custom-scrollbar { overscroll-behavior: contain; }
+@media (prefers-reduced-motion: reduce) {
+  .fade-in { animation: none; }
+  * { transition-duration: 0.01ms !important; }
+}
 </style>
