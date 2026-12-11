@@ -1,9 +1,11 @@
-# 時間割NAVI GAS版 Ver 17.13.0
+# 時間割NAVI GAS版 Ver 17.14.0
 
+スマホでも全クラス一覧・俯瞰モードを表示できるようにし、
+横画面への追随（orientationchange・safe-area・横画面レイアウト）を
+加えた版のGAS版への反映に伴い、両版を 17.14.0 に統一した版です。
 a11y改善（ピンチ拡大許可、モーダルのフォーカス管理、
 ダッシュボードのコマのキーボード選択と読み上げ名、
-タップ領域とコントラスト底上げ、ラベル・見出し・動きの配慮）の
-GAS版への反映に伴い、両版を 17.13.0 に統一した版です。
+タップ領域とコントラスト底上げ、ラベル・見出し・動きの配慮）を含みます。
 第6弾（マトリックスのスクロール戻り修正、説明文の削減と
 「？」・折りたたみ化、選択リストの再ポップアップ修正、
 10ステップ→5ステップ再編とヘッダー・統合ボトムバー、
@@ -122,7 +124,7 @@ localStorageキー `tt_v17_4_0_*` も共通です（旧GAS版・スペース版�
   第6弾で変わったシェル（btn-app-menu / btn-step-title /
   bottom-bar 追加、progress-dots / bottom-navigation 廃止）へ
   Index.html と Stylesheet.html を追随させました。
-- a11y改善もクライアントバンドル・シェルDOM・CSSで確認: 版数17.13.0、
+- a11y改善もクライアントバンドル・シェルDOM・CSSで確認: 版数17.14.0、
   コマのキーボード選択（data-a11y-cell）と読み上げ名、モーダルの
   dialog属性とフォーカス管理、トースト等の読み上げ通知、
   Index.htmlとMain.gs（doGet）の両方でviewportの拡大禁止がないこと、
@@ -131,7 +133,13 @@ localStorageキー `tt_v17_4_0_*` も共通です（旧GAS版・スペース版�
   a11yで変わったシェル（header/main/footer、h1、slot-dialog /
   import-ss-dialog 追加）へ Index.html と Stylesheet.html を
   追随させました（GAS版は .tt-root がないためCSSは body 基準）。
-- スペース版 `bun test` 404件全て成功（同一ソースのため期待値は共通）。
+- スマホ全体一覧・俯瞰表示と横画面追随もクライアントバンドルとCSSで
+  確認: 俯瞰モード（step10-birdeye-scroll・bird-eye-header）、
+  orientationchange への追随、safe-area 余白と横画面レイアウトのCSS。
+  シェルDOMのIDはスペース版 App.tsx と完全一致を確認し、
+  Stylesheet.html へ theme.css の追加分を追随させました
+  （GAS版は .tt-root がないためCSSは body 基準）。
+- スペース版 `bun test` 405件全て成功（同一ソースのため期待値は共通）。
 - 生成前チェックと旧形式データの読み込み変換を同一ソースで確認。
 
 ## 実GAS環境でしか確認できない事項

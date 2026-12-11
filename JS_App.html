@@ -1,4 +1,4 @@
-<!-- 時間割NAVI Ver 17.13.0 (GAS版) クライアント一式。
+<!-- 時間割NAVI Ver 17.14.0 (GAS版) クライアント一式。
      スペース版 client/src/legacy.ts と純粋モジュール群を単一ソースとして
      build/build.mjs でバンドル生成したファイル。直接編集しないこと。
      画面・操作・文言はスペース版と同一。サーバー呼び出しは
@@ -5946,9 +5946,15 @@
   function isPhoneWidth(width) {
     return viewportKind(width) === "phone";
   }
-  function dashboardMode(width, dashTab) {
-    if (isPhoneWidth(width))
-      return "individual";
+  function isLandscapeViewport(width, height) {
+    const w = Number(width);
+    const h = Number(height);
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+      return false;
+    }
+    return w > h;
+  }
+  function dashboardMode(_width, dashTab) {
     return dashTab === "individual" ? "individual" : "matrix";
   }
   function pickFilteredValue(values, current) {
@@ -6496,6 +6502,7 @@
   var subjectsGradeTab = 0;
   var finalCheckClass = "";
   var lastViewportKind = "";
+  var lastLandscapeViewport = false;
   var periodPatternConfirming = false;
   var presetSpecialistGrades = {};
   var presetConfirming = false;
@@ -7182,7 +7189,7 @@
   }
   function buildHokyoLinkData() {
     ensurePatternBoard();
-    return buildHokyoLinkDataFromState(state, { appVersion: "17.13.0" });
+    return buildHokyoLinkDataFromState(state, { appVersion: "17.14.0" });
   }
   function findLessonById(id) {
     if (state.generatedSchedule) {
@@ -8698,7 +8705,6 @@
     if (!state.generatedSchedule && (!state.unassigned || state.unassigned.length === 0))
       return '<div class="flex items-center justify-center h-full text-slate-500 font-black">計算結果がありません</div>';
     const { scoreCard: sc, marathon: m } = state, classes = activeClassList(state), teachers = state.teachers || [], roomNames = (state.rooms || []).map((r) => r.name), uSubs = Array.from(new Set((state.subjects || []).map((s) => s.name))), PERIODS = getDynamicPeriods();
-    const phone = isPhoneViewport();
     const dashMode = dashboardMode(typeof window !== "undefined" ? window.innerWidth : 0, state.dashTab);
     if (!["class", "teacher", "room"].includes(state.dashView))
       state.dashView = "class";
@@ -8736,7 +8742,7 @@
     const pinModeBannerHtml = state.paintLockMode ? `<div class="flex items-center gap-2 bg-blue-600 text-white px-3 py-1.5 rounded-xl shadow-sm shrink-0" role="status"><span class="flex-1 text-[11px] font-black leading-snug">\uD83D\uDCCC ピン留めモード：コマをタップで固定／解除できます。ピン留めしたコマは再生成・部分再生成でも動きません（現在${pinnedCount}件）</span><button onclick="actions.togglePaintLockMode()" class="shrink-0 px-2.5 py-1 bg-white text-blue-700 rounded-lg text-[10px] font-black transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">終了</button></div>` : "";
     const adjustNoticeHtml = lastAdjustNotice ? `<div class="flex items-center gap-2 bg-amber-50 dark:bg-amber-900/40 border-2 border-amber-400 dark:border-amber-600 text-amber-900 dark:text-amber-100 px-3 py-2 rounded-xl shadow-sm shrink-0" role="status" aria-live="polite"><span class="flex-1 text-xs font-black leading-snug">${esc(lastAdjustNotice)}</span><button onclick="actions.closeAdjustNotice()" aria-label="案内を閉じる" class="shrink-0 px-2 py-1 rounded-lg text-[11px] font-black hover:bg-amber-100 dark:hover:bg-amber-800 transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">✕</button></div>` : "";
     const provisionalNoticeHtml = state.provisionalResult ? `<div class="flex items-center gap-2 bg-orange-50 dark:bg-orange-900/40 border-2 border-orange-400 dark:border-orange-600 text-orange-900 dark:text-orange-100 px-3 py-2 rounded-xl shadow-sm shrink-0" role="status" aria-live="polite"><span class="flex-1 text-xs font-black leading-snug">\uD83D\uDFE0 ${esc(formatProvisionalNotice({ ...state.provisionalResult, unassignedCount: (state.unassigned || []).length }))}</span><button onclick="actions.closeProvisionalNotice()" aria-label="仮生成・仮配置の案内を閉じる" class="shrink-0 px-2 py-1 rounded-lg text-[11px] font-black hover:bg-orange-100 dark:hover:bg-orange-800 transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">✕</button></div>` : "";
-    const trayHtml = `${pinModeBannerHtml}${provisionalNoticeHtml}${adjustNoticeHtml}<div class="h-[96px] bg-slate-200 dark:bg-slate-900/80 border-t border-slate-300 dark:border-slate-700 flex shrink-0 p-1 gap-1">
+    const trayHtml = `${pinModeBannerHtml}${provisionalNoticeHtml}${adjustNoticeHtml}<div class="dash-tray h-[96px] bg-slate-200 dark:bg-slate-900/80 border-t border-slate-300 dark:border-slate-700 flex shrink-0 p-1 gap-1">
         <div class="flex-1 flex flex-col rounded transition-colors overflow-hidden ${trayContainerStyle} ${state.movingLesson && !state.paintLockMode && !state.stitchMode && !state.splitMode ? "hover:bg-slate-400 dark:hover:bg-slate-700 cursor-pointer" : ""}" onclick="if(state.movingLesson && !state.paintLockMode && !state.stitchMode && !state.splitMode) actions.handleCellClick('tray', null, null)">
             <div class="flex items-center justify-between px-2 py-0.5 bg-black/10 dark:bg-black/30 cursor-default" onclick="event.stopPropagation()">
                 <span class="text-[10px] font-black ${trayHeaderStyle}">\uD83D\uDCE5 未配置トレイ (${trayLessons.length}件${hiddenTrayCount > 0 ? `・他パターン${hiddenTrayCount}件` : ""})</span>
@@ -8790,10 +8796,10 @@
             <button onclick="actions.confirmFullRegeneration()" class="flex-1 bg-white hover:bg-slate-50 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded shadow-sm text-[10px] font-black p-1 leading-tight flex flex-col items-center justify-center text-center transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]" title="ピン留めだけ守って作り直します。手動調整の位置はリセットされます">↻全作り直し<span class="hidden md:block text-[8px] font-bold opacity-70">ピンだけ守る</span></button>
         </div>
     </div>`;
-    if (state.birdEyeMode && !phone) {
+    if (state.birdEyeMode) {
       return `
-        <div class="fixed inset-0 bg-slate-100 dark:bg-slate-900 z-[50] flex flex-col overflow-hidden font-sans">
-            <div class="flex justify-between items-center px-2 py-1 bg-slate-800 dark:bg-slate-950 text-white shrink-0 shadow-md">
+        <div class="bird-eye-root fixed inset-0 bg-slate-100 dark:bg-slate-900 z-[50] flex flex-col overflow-hidden font-sans pl-safe pr-safe pb-safe">
+            <div class="bird-eye-header flex flex-wrap justify-between items-center gap-x-2 gap-y-1 px-2 py-1 bg-slate-800 dark:bg-slate-950 text-white shrink-0 shadow-md">
                 <div class="flex items-center gap-2 flex-wrap">
                     <span class="font-black text-sm">\uD83E\uDD85 俯瞰</span>${patternSwitcherHtml()}
                     <div class="flex flex-wrap gap-1 items-center">
@@ -8805,12 +8811,12 @@
                     ${state.stitchMode ? `<span class="text-[10px] font-black bg-fuchsia-600 px-2 py-0.5 rounded-full animate-pulse shadow-md">\uD83E\uDDF6 結合対象を選んでください</span>` : ""}
                     ${state.splitMode ? `<span class="text-[10px] font-black bg-rose-600 px-2 py-0.5 rounded-full animate-pulse shadow-md">✂️ 分割対象を選んでください</span>` : ""}
                 </div>
-                <div class="flex gap-2 items-center">
+                <div class="flex flex-wrap gap-2 items-center">
                     ${lockToolsHtml}
-                    <button onclick="actions.toggleBirdEye()" class="px-3 py-1 bg-slate-700 hover:bg-slate-600 rounded text-[10px] font-black shadow-sm transition-colors">✕ 閉じる</button>
+                    <button onclick="actions.toggleBirdEye()" aria-label="俯瞰モードを閉じる" class="px-3 py-1 bg-slate-700 hover:bg-slate-600 rounded text-[10px] font-black shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">✕ 閉じる</button>
                 </div>
             </div>
-            <div id="step10-birdeye-scroll" class="flex-1 overflow-hidden p-0 bg-slate-100 dark:bg-slate-950 custom-scrollbar overflow-auto">
+            <div id="step10-birdeye-scroll" role="region" aria-label="俯瞰（全クラス一覧）。横にスクロールできます" class="flex-1 min-h-0 overflow-auto overscroll-contain p-0 bg-slate-100 dark:bg-slate-950 custom-scrollbar">
                 <table class="w-full h-full border-collapse table-fixed text-center min-w-[800px]">
                     <thead class="h-[3%] sticky top-0 z-30">
                         <tr>
@@ -8912,16 +8918,16 @@
             ${state.movingLesson && !state.paintLockMode && !state.stitchMode && !state.splitMode ? `<div class="bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-300 px-2 py-0.5 rounded text-[10px] font-black animate-pulse border border-rose-300 dark:border-rose-700 shadow-sm ml-1">\uD83D\uDC49 移動先をタップ</div><button onclick="actions.pinSelectedLesson()" aria-label="選択中のコマをピン留め／解除" class="bg-slate-700 text-white hover:bg-slate-600 px-2 py-0.5 rounded text-[10px] font-black border border-slate-700 shadow-sm ml-1 transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">\uD83D\uDCCC ピン留め</button><button onclick="actions.copyLesson()" class="bg-blue-100 text-blue-800 hover:bg-blue-200 dark:bg-blue-900/50 dark:text-blue-300 dark:hover:bg-blue-800 px-2 py-0.5 rounded text-[10px] font-black border border-blue-300 dark:border-blue-700 shadow-sm ml-1 transition-colors">\uD83D\uDCC4 複製</button><button onclick="actions.deleteSelectedLesson()" class="bg-rose-100 text-rose-800 hover:bg-rose-200 dark:bg-rose-900/50 dark:text-rose-300 dark:hover:bg-rose-800 px-2 py-0.5 rounded text-[10px] font-black border border-rose-300 dark:border-rose-700 shadow-sm ml-1 transition-colors">\uD83D\uDDD1️ 削除</button>${selectedPatternActionsHtml()}` : ""}
             
             <div class="h-6 w-px bg-slate-200 dark:bg-slate-700 mx-0.5"></div>
-            <div class="${phone ? "hidden" : "flex"} gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg border dark:border-slate-700" role="group" aria-label="全体表示と個別表示の切り替え">
-                <button onclick="actions.setDashTab('matrix')" aria-pressed="${dashMode === "matrix"}" class="px-3 py-1.5 rounded font-black text-[10px] transition-[background-color,color,scale] duration-150 ease-out enabled:active:scale-[0.96] ${dashMode === "matrix" ? "bg-white shadow-sm text-blue-600 dark:text-blue-400 dark:bg-slate-900" : "text-slate-500 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-700"}">全体</button>
-                <button onclick="actions.setDashTab('individual')" aria-pressed="${dashMode === "individual"}" class="px-3 py-1.5 rounded font-black text-[10px] transition-[background-color,color,scale] duration-150 ease-out enabled:active:scale-[0.96] ${dashMode === "individual" ? "bg-white shadow-sm text-blue-600 dark:text-blue-400 dark:bg-slate-900" : "text-slate-500 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-700"}">個別</button>
+            <div class="flex gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg border dark:border-slate-700" role="group" aria-label="全体表示と個別表示の切り替え">
+                <button onclick="actions.setDashTab('matrix')" aria-label="全クラス一覧（全体）を表示" aria-pressed="${dashMode === "matrix"}" class="px-3 py-1.5 rounded font-black text-[10px] transition-[background-color,color,scale] duration-150 ease-out enabled:active:scale-[0.96] ${dashMode === "matrix" ? "bg-white shadow-sm text-blue-600 dark:text-blue-400 dark:bg-slate-900" : "text-slate-500 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-700"}">全体一覧</button>
+                <button onclick="actions.setDashTab('individual')" aria-label="個別表示（クラス別・教員別・教室別）を表示" aria-pressed="${dashMode === "individual"}" class="px-3 py-1.5 rounded font-black text-[10px] transition-[background-color,color,scale] duration-150 ease-out enabled:active:scale-[0.96] ${dashMode === "individual" ? "bg-white shadow-sm text-blue-600 dark:text-blue-400 dark:bg-slate-900" : "text-slate-500 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-700"}">個別</button>
             </div>
             ${subControls}
             ${lockToolsHtml}
         </div>
         <div class="flex items-center gap-1 mt-1 md:mt-0">
             ${sc ? `<button type="button" aria-label="生成スコアの詳細を開く" class="flex items-center gap-1 bg-slate-50 dark:bg-slate-800 px-2 py-1 rounded border dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]" onclick="actions.openReportModal()"><span class="text-[8px] font-bold text-slate-500 uppercase">Score:</span><span class="text-[10px] font-black text-emerald-600 dark:text-emerald-400">${sc?.basic?.score || 0}%</span><span class="ml-1 px-1.5 py-0.5 bg-white dark:bg-slate-900 rounded text-[8px] font-bold border dark:border-slate-600 shadow-sm dark:text-slate-300">詳細</span></button>` : ""}
-            <button onclick="actions.toggleBirdEye()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[10px] font-black shadow-sm ${phone ? "hidden" : "flex"} items-center gap-1 transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96] border border-indigo-700">\uD83E\uDD85俯瞰モード</button>
+            <button onclick="actions.toggleBirdEye()" aria-label="俯瞰モードを開く" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[10px] font-black shadow-sm flex items-center gap-1 transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96] border border-indigo-700">\uD83E\uDD85俯瞰モード</button>
         </div>
     </div>`;
     html += swapAssistPanelHtml(false);
@@ -8934,7 +8940,7 @@
         rows = teachers.map((t) => t.id);
       else
         rows = (state.rooms || []).map((r) => r.name);
-      html += `<div id="step10-matrix-scroll" class="flex-1 overflow-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl custom-scrollbar relative shadow-inner"><table class="w-max border-collapse text-center table-fixed"><thead class="sticky top-0 z-20"><tr class="bg-slate-50 dark:bg-slate-800 border-b dark:border-slate-700"><th class="sticky left-0 bg-slate-50 dark:bg-slate-800/90 z-30 p-2 w-20 border-r dark:border-slate-700 font-black text-[9px] text-slate-500 dark:text-slate-300">Axis</th>${DAYS3.map((d, i) => `<th colspan="${PERIODS.length}" class="p-1 border-r dark:border-slate-700 font-black text-[10px] text-slate-500 dark:text-slate-300 ${i % 2 === 0 ? "bg-white dark:bg-slate-800" : "bg-slate-50 dark:bg-slate-900/50"}">${d}曜</th>`).join("")}</tr><tr class="bg-white dark:bg-slate-800 border-b dark:border-slate-700"><th class="sticky left-0 bg-white dark:bg-slate-800/90 z-30 p-1 border-r dark:border-slate-700 text-[8px] font-black text-slate-500 dark:text-slate-400">Period</th>${DAYS3.map((d, i) => PERIODS.map((p) => `<th class="p-1 w-[50px] border-r dark:border-slate-700 font-black text-[8px] text-slate-500 dark:text-slate-400 ${i % 2 === 0 ? "bg-white dark:bg-slate-800" : "bg-slate-50 dark:bg-slate-900/50"}">${p}</th>`).join("")).join("")}</tr></thead><tbody>`;
+      html += `<div id="step10-matrix-scroll" role="region" aria-label="全体一覧。横にスクロールできます" class="flex-1 min-h-0 overflow-auto overscroll-contain bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl custom-scrollbar relative shadow-inner"><table class="w-max border-collapse text-center table-fixed"><thead class="sticky top-0 z-20"><tr class="bg-slate-50 dark:bg-slate-800 border-b dark:border-slate-700"><th class="sticky left-0 bg-slate-50 dark:bg-slate-800 z-30 p-2 w-20 border-r dark:border-slate-700 font-black text-[9px] text-slate-500 dark:text-slate-300">Axis</th>${DAYS3.map((d, i) => `<th colspan="${PERIODS.length}" class="p-1 border-r dark:border-slate-700 font-black text-[10px] text-slate-500 dark:text-slate-300 ${i % 2 === 0 ? "bg-white dark:bg-slate-800" : "bg-slate-50 dark:bg-slate-900/50"}">${d}曜</th>`).join("")}</tr><tr class="bg-white dark:bg-slate-800 border-b dark:border-slate-700"><th class="sticky left-0 bg-white dark:bg-slate-800 z-30 p-1 border-r dark:border-slate-700 text-[8px] font-black text-slate-500 dark:text-slate-400">Period</th>${DAYS3.map((d, i) => PERIODS.map((p) => `<th class="p-1 w-[50px] border-r dark:border-slate-700 font-black text-[8px] text-slate-500 dark:text-slate-400 ${i % 2 === 0 ? "bg-white dark:bg-slate-800" : "bg-slate-50 dark:bg-slate-900/50"}">${p}</th>`).join("")).join("")}</tr></thead><tbody>`;
       html += rows.map((rowId) => {
         let rowName = rowId;
         if (state.matrixAxis === "teacher")
@@ -12560,10 +12566,6 @@
       render();
     },
     toggleBirdEye: () => {
-      if (!state.birdEyeMode && isPhoneViewport()) {
-        showToast("俯瞰モードはタブレット・パソコン幅で表示できます");
-        return;
-      }
       state.birdEyeMode = !state.birdEyeMode;
       state.movingLesson = null;
       if (!state.birdEyeMode) {
@@ -13526,13 +13528,20 @@
         document.getElementById("bottom-bar")?.classList.remove("bottom-bar-retreated");
     });
     lastViewportKind = currentViewportKind();
-    window.addEventListener("resize", () => {
+    lastLandscapeViewport = isLandscapeViewport(window.innerWidth, window.innerHeight);
+    const onViewportChange = () => {
       const kind = currentViewportKind();
-      if (kind === lastViewportKind)
+      const landscape = isLandscapeViewport(window.innerWidth, window.innerHeight);
+      if (kind === lastViewportKind && landscape === lastLandscapeViewport)
         return;
       lastViewportKind = kind;
+      lastLandscapeViewport = landscape;
       render();
-    });
+    };
+    window.addEventListener("resize", onViewportChange);
+    window.addEventListener("orientationchange", onViewportChange);
+    if (window.visualViewport)
+      window.visualViewport.addEventListener("resize", onViewportChange);
     document.addEventListener("pointerdown", () => {
       lastInputModality = "pointer";
     }, true);
