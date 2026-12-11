@@ -2,8 +2,8 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>時間割NAVI - Ver 17.12.0</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>時間割NAVI - Ver 17.13.0</title>
 
     <!-- 外部ライブラリ（旧GAS版と同一） -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -23,15 +23,15 @@
 <body>
 
     <!-- トースト通知 -->
-    <div id="toast" class="fixed top-4 left-1/2 transform -translate-x-1/2 px-6 py-3 rounded-full shadow-xl font-bold text-sm flex items-center gap-2 z-[9999] transition-all opacity-0 pointer-events-none">
+    <div id="toast" role="status" aria-live="polite" class="fixed top-4 left-1/2 transform -translate-x-1/2 px-6 py-3 rounded-full shadow-xl font-bold text-sm flex items-center gap-2 z-[9999] transition-all opacity-0 pointer-events-none">
         <span id="toast-msg"></span>
     </div>
 
     <!-- ルール違反ポップアップ -->
-    <div id="violation-popup" class="fixed bottom-24 left-1/2 -translate-x-1/2 bg-slate-900/95 backdrop-blur-md text-white p-4 rounded-2xl shadow-2xl z-[9999] transition-all duration-300 pointer-events-none opacity-0 scale-95 border border-rose-500/50 w-[90%] max-w-md"></div>
+    <div id="violation-popup" role="alert" aria-live="assertive" aria-hidden="true" inert class="fixed bottom-24 left-1/2 -translate-x-1/2 bg-slate-900/95 backdrop-blur-md text-white p-4 rounded-2xl shadow-2xl z-[9999] transition-all duration-300 pointer-events-none opacity-0 scale-95 border border-rose-500/50 w-[90%] max-w-md"></div>
 
     <!-- お祝い演出 -->
-    <div id="celebration-overlay" class="fixed inset-0 z-[300] hidden items-center justify-center cursor-pointer bg-white/30 dark:bg-black/30 backdrop-blur-sm transition-opacity duration-500 opacity-0">
+    <div id="celebration-overlay" aria-hidden="true" class="fixed inset-0 z-[300] hidden items-center justify-center cursor-pointer bg-white/30 dark:bg-black/30 backdrop-blur-sm transition-opacity duration-500 opacity-0">
         <div class="text-6xl md:text-[10rem] font-black text-transparent bg-clip-text bg-gradient-to-br from-yellow-300 via-pink-500 to-indigo-500 drop-shadow-[0_15px_20px_rgba(0,0,0,0.4)] transform scale-50 opacity-0 transition-all duration-700 ease-out tracking-tighter" id="celebration-text" style="-webkit-text-stroke: 4px white;">
             PERFECT!!
         </div>
@@ -42,26 +42,26 @@
         <div class="m3-card flex-1 flex flex-col min-h-0 relative">
             <!-- ヘッダー（第6弾・順序3）: 高さ52pxの1行。左☰メニュー、
                  中央ステップ名（タップで機能索引ドロワー）、右Undo＋保存状態 -->
-            <div class="flex items-center gap-2 shrink-0 border-b border-slate-100 dark:border-slate-800 h-[52px]">
-                <button id="btn-app-menu" onclick="actions.openAppMenu()" aria-label="メニューを開く" title="年度・引き継ぎ・印刷・連携・年度更新・お問い合わせ" class="w-10 h-10 shrink-0 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-base font-black shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">☰</button>
-                <button id="btn-step-title" onclick="actions.openStepDrawer()" aria-label="ステップ一覧を開く" class="flex-1 min-w-0 h-10 rounded-xl transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.99] hover:bg-slate-50 dark:hover:bg-slate-800/60">
+            <header class="flex items-center gap-2 shrink-0 border-b border-slate-100 dark:border-slate-800 h-[52px]">
+                <button id="btn-app-menu" onclick="actions.openAppMenu()" aria-label="メニューを開く" title="年度・引き継ぎ・印刷・連携・年度更新・お問い合わせ" class="w-11 h-11 shrink-0 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-base font-black shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">☰</button>
+                <h1 class="flex-1 min-w-0 m-0"><button id="btn-step-title" onclick="actions.openStepDrawer()" aria-haspopup="dialog" title="ステップ一覧を開く" class="w-full min-w-0 h-11 rounded-xl transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.99] hover:bg-slate-50 dark:hover:bg-slate-800/60">
                     <span id="step-title" class="block truncate text-sm md:text-base font-black text-slate-800 dark:text-slate-100 tracking-tight"></span>
-                </button>
+                </button></h1>
                 <span id="step-fiscal-year" class="hidden" aria-hidden="true"></span>
                 <div id="step-header-utils" class="flex items-center gap-1.5 shrink-0"></div>
-            </div>
+            </header>
 
             <!-- 各ステップのコンテンツ表示エリア -->
-            <div id="step-content" class="fade-in flex-1 overflow-y-auto custom-scrollbar flex flex-col relative min-h-0 pr-1"></div>
+            <main id="step-content" aria-label="設定画面" class="fade-in flex-1 overflow-y-auto custom-scrollbar flex flex-col relative min-h-0 pr-1"></main>
 
             <!-- 統合ボトムバー（第6弾・順序3）: 高さ52pxの1段。
                  左に診断（現在の必須作業＋赤矛盾バッジ）、右に戻る／次へ -->
-            <div id="bottom-bar" class="shrink-0 flex items-center gap-2 mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 h-[52px]">
+            <footer id="bottom-bar" class="shrink-0 flex items-center gap-2 mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 h-[52px]">
                 <div id="diagnosis-bar" class="flex-1 min-w-0"></div>
                 <button id="btn-prev" class="m3-btn-secondary !px-3 h-11 shrink-0 !text-xs">戻る</button>
                 <button id="btn-next" class="m3-btn-primary !px-4 h-11 shrink-0 !text-xs"><span id="btn-next-text">次へ</span></button>
-                <span class="hidden lg:block shrink-0 text-[8px] font-bold text-indigo-500 dark:text-indigo-400 uppercase tracking-[0.2em] opacity-80">時間割NAVI Ver 17.12.0</span>
-            </div>
+                <span class="hidden lg:block shrink-0 text-[10px] font-bold text-indigo-700 dark:text-indigo-300 uppercase tracking-[0.2em]">時間割NAVI Ver 17.13.0</span>
+            </footer>
         </div>
     </div>
 
@@ -70,26 +70,26 @@
 
     <!-- 汎用モーダル (確認ダイアログ等に使用) -->
     <div id="modal-overlay" class="fixed inset-0 z-[150] flex items-center justify-center hidden p-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm transition-all">
-        <div class="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-2xl w-full shadow-2xl flex flex-col overflow-hidden max-h-[90vh]" id="modal-body"></div>
+        <div class="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-2xl w-full shadow-2xl flex flex-col overflow-hidden max-h-[90vh] overscroll-contain" id="modal-body" role="dialog" aria-modal="true" aria-label="ダイアログ" tabindex="-1"></div>
     </div>
 
     <!-- セーブ/ロード兼用 スロット選択モーダル -->
     <div id="slot-modal-overlay" class="fixed inset-0 z-[250] flex items-center justify-center hidden bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm transition-all">
-        <div class="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-lg w-full shadow-2xl flex flex-col overflow-hidden max-h-[90vh]">
+        <div id="slot-dialog" role="dialog" aria-modal="true" aria-labelledby="slot-modal-title" tabindex="-1" class="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-lg w-full shadow-2xl flex flex-col overflow-hidden max-h-[90vh] overscroll-contain">
             <div class="flex justify-between items-center mb-4 border-b pb-2 dark:border-slate-800">
-                <h3 id="slot-modal-title" class="text-lg font-black text-blue-700 dark:text-blue-400 flex items-center gap-2">スロット選択</h3>
-                <button onclick="actions.closeSlotModal()" class="text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full p-1 font-bold" aria-label="閉じる">✕</button>
+                <h2 id="slot-modal-title" class="text-lg font-black text-blue-700 dark:text-blue-400 flex items-center gap-2">スロット選択</h2>
+                <button onclick="actions.closeSlotModal()" class="min-w-[44px] min-h-[44px] text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full p-1 font-bold transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]" aria-label="閉じる">✕</button>
             </div>
-            <div id="slot-list-container" class="space-y-2 overflow-y-auto custom-scrollbar pr-2 flex-1"></div>
+            <div id="slot-list-container" class="space-y-2 overflow-y-auto custom-scrollbar overscroll-contain pr-2 flex-1"></div>
         </div>
     </div>
 
     <!-- SS同期用モーダル (xlsxアップロード版) -->
     <div id="import-ss-modal-overlay" class="fixed inset-0 z-[250] flex items-center justify-center hidden bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm transition-all">
-        <div class="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-lg w-full shadow-2xl flex flex-col overflow-hidden">
+        <div id="import-ss-dialog" role="dialog" aria-modal="true" aria-labelledby="import-ss-title" tabindex="-1" class="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-lg w-full shadow-2xl flex flex-col overflow-hidden overscroll-contain">
             <div class="flex justify-between items-center mb-4 border-b pb-2 dark:border-slate-800">
-                <h3 class="text-lg font-black text-emerald-700 dark:text-emerald-400 flex items-center gap-2">🔗 スプレッドシートから同期</h3>
-                <button onclick="actions.closeImportSSModal()" class="text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full p-1 font-bold" aria-label="閉じる">✕</button>
+                <h2 id="import-ss-title" class="text-lg font-black text-emerald-700 dark:text-emerald-400 flex items-center gap-2">🔗 スプレッドシートから同期</h2>
+                <button onclick="actions.closeImportSSModal()" class="min-w-[44px] min-h-[44px] text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full p-1 font-bold transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]" aria-label="閉じる">✕</button>
             </div>
             <div class="space-y-4">
                 <p class="text-xs font-bold text-slate-500 dark:text-slate-400">エクスポートしたExcelファイル（.xlsx）を選択してください。「全体(クラス)」シートの内容を読み込みます。</p>
@@ -104,28 +104,28 @@
     </div>
 
     <!-- AIチャレンジ用オーバーレイ -->
-    <div id="loading-overlay" class="fixed inset-0 bg-slate-900/95 backdrop-blur-md z-[200] hidden items-center justify-center flex-col gap-4 transition-all text-white">
+    <div id="loading-overlay" role="status" aria-live="polite" class="fixed inset-0 bg-slate-900/95 backdrop-blur-md z-[200] hidden items-center justify-center flex-col gap-4 transition-all text-white">
         <div class="w-16 h-16 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mb-2 shadow-lg"></div>
         <div class="text-center">
-            <h3 class="text-xl font-black tracking-widest mb-1" id="loading-title">AI思考中...</h3>
+            <p class="text-xl font-black tracking-widest mb-1" id="loading-title">AI思考中...</p>
             <div id="loading-timer" class="text-7xl font-black text-emerald-400 font-mono tracking-widest mb-1 drop-shadow-md">0.0s</div>
             <p class="text-indigo-200 font-bold text-sm" id="loading-desc">しばらくお待ちください</p>
-            <div id="loading-best-container" class="hidden mt-4 items-center justify-center gap-4 text-xs font-bold text-slate-300">
+            <div id="loading-best-container" class="hidden mt-4 items-center justify-center gap-4 text-xs font-bold text-slate-200">
                 <div class="bg-black/30 px-3 py-1.5 rounded-lg border border-white/10">歴代ベスト: <span id="loading-best-record" class="text-emerald-400 font-black text-sm">--</span> 駒</div>
                 <div class="bg-black/30 px-3 py-1.5 rounded-lg border border-white/10">今回: <span id="loading-latest-record" class="text-amber-400 font-black text-sm">--</span> 駒</div>
             </div>
         </div>
-        <button id="btn-cancel-gen" onclick="actions.cancelGeneration()" class="mt-6 px-8 py-3 bg-slate-800 text-slate-300 border border-slate-600 rounded-full text-sm font-bold hover:bg-rose-900 transition-colors hidden">中断して結果を見る</button>
+        <button id="btn-cancel-gen" onclick="actions.cancelGeneration()" class="mt-6 px-8 py-3 bg-slate-800 text-slate-200 border border-slate-600 rounded-full text-sm font-bold hover:bg-rose-900 transition-colors hidden">中断して結果を見る</button>
     </div>
 
     <!-- エクスポート専用オーバーレイ -->
-    <div id="export-overlay" class="fixed inset-0 bg-emerald-900/95 backdrop-blur-md z-[300] hidden items-center justify-center flex-col gap-4 text-white">
+    <div id="export-overlay" role="status" aria-live="polite" class="fixed inset-0 bg-emerald-900/95 backdrop-blur-md z-[300] hidden items-center justify-center flex-col gap-4 text-white">
         <div class="relative">
             <div class="w-20 h-20 border-4 border-white/20 border-t-emerald-400 rounded-full animate-spin"></div>
             <div class="absolute inset-0 flex items-center justify-center font-black text-xs text-emerald-100">Excel</div>
         </div>
         <div class="text-center">
-            <h3 class="text-xl font-black tracking-widest mb-1 text-white">ドキュメント生成中</h3>
+            <p class="text-xl font-black tracking-widest mb-1 text-white">ドキュメント生成中</p>
             <p class="text-emerald-200 font-bold text-sm">サーバーでファイルを構築しています...</p>
         </div>
         <button onclick="actions.cancelExport()" class="mt-8 px-8 py-3 bg-white/10 hover:bg-rose-600 border border-white/20 rounded-full text-sm font-bold transition-all shadow-lg">生成を中止</button>

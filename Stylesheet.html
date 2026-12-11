@@ -18,7 +18,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .lesson-cell { @apply select-none; -webkit-user-drag: none; }
 }
 </style><style>
-/* スペース版 theme.css からの追加分（v17.12.0） */
+/* スペース版 theme.css からの追加分（v17.13.0） */
 .custom-scrollbar { overscroll-behavior: contain; }
 /* 統合ボトムバー（第6弾・順序3）: 高さ52pxの1段。文字入力で
    キーボードが開いた際は自動退避して入力領域を邪魔しない。 */
@@ -48,6 +48,29 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 }
 @media (prefers-reduced-motion: reduce) {
   .fade-in { animation: none; }
-  * { transition-duration: 0.01ms !important; }
+  /* 点滅（animate-pulse）と回転（animate-spin）も止める。紙吹雪は
+     legacy.ts 側で出さない。状態は色と文言でも伝わる。 */
+  .animate-pulse, .animate-spin { animation: none !important; }
+  *, *::before, *::after { transition-duration: 0.01ms !important; }
+}
+/* --- アクセシビリティ改善（v17.12.1、GAS版は .tt-root がないため body 基準） --- */
+/* タップ領域の底上げ: 表の外のボタン・セレクト・入力欄は最低36px。
+   「？」は見た目28pxのまま当たり判定だけ44pxに広げる。密集した
+   全体マトリックスのセル自体（div/td）は一望性を守って対象外。 */
+body button:not(.a11y-help-btn) { min-width: 36px; min-height: 36px; }
+body select { min-height: 36px; }
+body input:not([type="checkbox"], [type="radio"], [type="color"]) { min-height: 36px; }
+.a11y-help-btn { position: relative; }
+.a11y-help-btn::after { content: ""; position: absolute; inset: -8px; border-radius: 9999px; }
+/* キーボードフォーカスの可視化（タップ・マウスでは出ない）。 */
+:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+.dark :focus-visible { outline-color: #93c5fd; }
+[data-a11y-cell]:focus-visible { outline-offset: -3px; }
+/* スマホ幅では入力欄を16px以上にして、iPhoneの入力時自動ズームを防ぐ
+   （ピンチ拡大自体は viewport 側で許可している）。 */
+@media (max-width: 767px) {
+  body input:not([type="checkbox"], [type="radio"], [type="color"]),
+  body select,
+  body textarea { font-size: 16px !important; }
 }
 </style>
