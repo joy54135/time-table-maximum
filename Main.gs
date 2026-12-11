@@ -1,10 +1,10 @@
 /**
- * Smart TimeTable Ver 17.7.0 (GAS版) — 通信エンドポイント管理
+ * 時間割ナビ Ver 17.8.0 (GAS版) — 通信エンドポイント管理
  *
- * スペース版 17.6.5 の改善（全体設計第3弾: 小学校プリセット＋
- * 専科チェック学年別マトリクス、名簿貼り付け堅牢化、
- * 不可枠一括トグルと上限一括変更、初回2択入口とメニュー導線）を
- * 反映した版。第3弾の機能はクライアント側の純粋処理で、
+ * アプリ名を Smart TimeTable から「時間割ナビ」に変更し、
+ * GAS版への反映に伴い両版を 17.8.0 に統一した版。
+ * 名前と版数以外、機能変更は一切なし（第3弾までの内容を含む）。
+ * 第3弾の機能はクライアント側の純粋処理で、
  * サーバー入口（生成・書き出し・読み込み）は第2弾から変更なし。画面・操作・文言・保存データ形式はスペース版と同一で、
  * localStorageキー tt_v17_4_0_* も共通（端末データ互換）。
  *
@@ -18,7 +18,7 @@
 function doGet(e) {
   return HtmlService.createTemplateFromFile("Index")
     .evaluate()
-    .setTitle("Smart TimeTable")
+    .setTitle("時間割ナビ")
     .addMetaTag(
       "viewport",
       "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"

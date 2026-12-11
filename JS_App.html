@@ -1,4 +1,4 @@
-<!-- Smart TimeTable Ver 17.7.0 (GAS版) クライアント一式。
+<!-- 時間割ナビ Ver 17.8.0 (GAS版) クライアント一式。
      スペース版 client/src/legacy.ts と純粋モジュール群を単一ソースとして
      build/build.mjs でバンドル生成したファイル。直接編集しないこと。
      画面・操作・文言はスペース版と同一。サーバー呼び出しは
@@ -3387,7 +3387,7 @@
       format: HOKYO_LINK_FORMAT,
       version: HOKYO_LINK_VERSION,
       exportedAt: options.exportedAt || new Date().toISOString(),
-      source: { app: "Smart TimeTable", appVersion: options.appVersion },
+      source: { app: "時間割ナビ（旧Smart TimeTable）", appVersion: options.appVersion },
       classes,
       grades: state.grades || {},
       teachers,
@@ -4156,7 +4156,7 @@
   }
   function buildHokyoLinkData() {
     ensurePatternBoard();
-    return buildHokyoLinkDataFromState(state, { appVersion: "17.7.0" });
+    return buildHokyoLinkDataFromState(state, { appVersion: "17.8.0" });
   }
   function findLessonById(id) {
     if (state.generatedSchedule) {
