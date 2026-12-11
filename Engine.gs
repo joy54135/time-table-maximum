@@ -1,5 +1,5 @@
 /**
- * Smart TimeTable Ver 17.6.0 (GAS版) — サーバー純粋モジュール一式。
+ * Smart TimeTable Ver 17.7.0 (GAS版) — サーバー純粋モジュール一式。
  * スペース版 server/src/engine/ と validation.ts を単一ソースとして
  * build/build.mjs でバンドル生成したファイル。直接編集しないこと。
  * 公開関数は globalThis.__TT 経由（generateSchedule / buildExportSheets /
@@ -1063,6 +1063,14 @@
     const weeks = grade === 1 ? 34 : 35;
     return Math.round(annual / weeks);
   }
+  var SPECIALIST_PRESET_MARKER = "specialist-preset";
+  function effectiveTeacherId(override, homeroomId) {
+    if (override?.teacherId)
+      return String(override.teacherId);
+    if (override?.assignedVia === SPECIALIST_PRESET_MARKER)
+      return "";
+    return homeroomId ? String(homeroomId) : "";
+  }
 
   // ../../ts-spaces/smart-timetable/server/src/engine/subjectHours.ts
   function standardWeeksForGrade(grade) {
@@ -1452,7 +1460,7 @@
         const room = ovr.room || sub.defaultRoom || "通常教室";
         let allocations = (ovr.allocations || []).map((a) => ({ teacherId: a.teacherId, hours: parseInt(a.hours) || 0 })).filter((a) => a.teacherId && a.hours > 0);
         if (allocations.length === 0) {
-          const tid = ovr.teacherId || data.homeroom;
+          const tid = effectiveTeacherId(ovr, data.homeroom);
           if (!tid)
             return;
           allocations = [{ teacherId: tid, hours: maxCount }];
@@ -2198,7 +2206,7 @@
             if (ovr.allocations?.length > 0)
               ovr.allocations.forEach((a) => proc(a.teacherId, parseInt(a.hours) || 0));
             else
-              proc(ovr.teacherId || data.homeroom, remainingHrs);
+              proc(effectiveTeacherId(ovr, data.homeroom), remainingHrs);
           });
         });
       }
@@ -3084,7 +3092,7 @@ ${subT}`;
           if (ovr.allocations?.length > 0)
             ovr.allocations.forEach((a) => proc(a.teacherId, parseInt(a.hours) || 0));
           else
-            proc(ovr.teacherId || data.homeroom, remainingHrs);
+            proc(effectiveTeacherId(ovr, data.homeroom), remainingHrs);
         });
       });
     }
@@ -3386,7 +3394,7 @@ ${subT}`;
                 teachers.push({ name, hours: parseInt(a.hours) || 0, via: "allocation" });
             });
           } else {
-            const tid = ovr.teacherId || cData.homeroom;
+            const tid = effectiveTeacherId(ovr, cData.homeroom);
             const name = tid ? teacherNameById[tid] : "";
             if (name)
               teachers.push({ name, hours: remaining, via: ovr.teacherId ? "override" : "homeroom" });

@@ -1,5 +1,5 @@
 /**
- * Smart TimeTable Ver 17.6.0 (GAS版) — スプレッドシート・ドライブ連携
+ * Smart TimeTable Ver 17.7.0 (GAS版) — スプレッドシート・ドライブ連携
  *
  * シート内容そのもの（値・色・レイアウト）は Engine.gs 内の
  * buildExportSheets() が作るシートモデルが正であり、ここではその
