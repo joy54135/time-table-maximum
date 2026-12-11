@@ -1,4 +1,4 @@
-<!-- 時間割NAVI Ver 17.15.0 (GAS版) クライアント一式。
+<!-- 時間割NAVI Ver 17.17.0 (GAS版) クライアント一式。
      スペース版 client/src/legacy.ts と純粋モジュール群を単一ソースとして
      build/build.mjs でバンドル生成したファイル。直接編集しないこと。
      画面・操作・文言はスペース版と同一。サーバー呼び出しは
@@ -4734,6 +4734,51 @@
     };
   }
 
+  // ../../ts-spaces/smart-timetable/server/src/engine/subjectAbbrev.ts
+  var SUBJECT_SHORT_NAMES = {
+    "図画工作": "図工",
+    "総合的な学習の時間": "総合",
+    "総合的な学習": "総合",
+    "特別の教科道徳": "道徳",
+    "道徳の時間": "道徳",
+    "外国語活動": "外国語",
+    "外国語（英語）": "外国語",
+    "外国語(英語)": "外国語",
+    "保健体育": "保体",
+    "技術・家庭": "技家",
+    "技術家庭": "技家",
+    "特別活動": "特活",
+    "学級活動": "学活",
+    "学校行事": "行事",
+    "プログラミング": "プロ"
+  };
+  function normalizeSubjectName2(name) {
+    return name.replace(/[\s　]+/g, "");
+  }
+  function subjectShortName(name) {
+    const raw = typeof name === "string" ? name.trim() : "";
+    if (!raw)
+      return "";
+    const normalized = normalizeSubjectName2(raw);
+    const mapped = SUBJECT_SHORT_NAMES[normalized];
+    if (mapped)
+      return mapped;
+    const chars = Array.from(normalized);
+    if (chars.length <= 3)
+      return normalized;
+    const base = normalized.replace(/[（(].*$/, "");
+    if (base && base !== normalized) {
+      const baseMapped = SUBJECT_SHORT_NAMES[base];
+      if (baseMapped)
+        return baseMapped;
+      const baseChars = Array.from(base);
+      if (baseChars.length <= 3)
+        return base;
+      return baseChars.slice(0, 3).join("");
+    }
+    return chars.slice(0, 3).join("");
+  }
+
   // ../../ts-spaces/smart-timetable/server/src/engine/saveStatus.ts
   var HANDOVER_DUE_DAYS = 7;
   var DAY_MS = 86400000;
@@ -5962,51 +6007,6 @@
       return null;
     return values.includes(current) ? current : values[0];
   }
-  var SUBJECT_SHORT_NAMES = {
-    国語: "国語",
-    算数: "算数",
-    数学: "数学",
-    理科: "理科",
-    社会: "社会",
-    生活: "生活",
-    生活科: "生活",
-    音楽: "音楽",
-    美術: "美術",
-    図画工作: "図工",
-    図工: "図工",
-    家庭: "家庭",
-    家庭科: "家庭",
-    技術: "技術",
-    "技術・家庭": "技家",
-    保健体育: "保体",
-    体育: "体育",
-    外国語: "英語",
-    "外国語（英語）": "英語",
-    外国語活動: "外国",
-    英語: "英語",
-    道徳: "道徳",
-    道徳科: "道徳",
-    総合: "総合",
-    総合的な学習の時間: "総合",
-    学活: "学活",
-    学級活動: "学活",
-    特別活動: "特活",
-    書写: "書写",
-    プログラミング: "プロ"
-  };
-  function subjectShortName(name) {
-    const text = String(name ?? "").trim();
-    if (!text)
-      return "";
-    const known = SUBJECT_SHORT_NAMES[text];
-    if (known)
-      return known;
-    const base = text.replace(/[（(].*$/, "").trim();
-    if (base && SUBJECT_SHORT_NAMES[base])
-      return SUBJECT_SHORT_NAMES[base];
-    const chars = Array.from(base || text);
-    return chars.slice(0, 2).join("");
-  }
 
   // ../../ts-spaces/smart-timetable/server/src/engine/a11y.ts
   function lessonCellLabel(input) {
@@ -7189,7 +7189,7 @@
   }
   function buildHokyoLinkData() {
     ensurePatternBoard();
-    return buildHokyoLinkDataFromState(state, { appVersion: "17.15.0" });
+    return buildHokyoLinkDataFromState(state, { appVersion: "17.17.0" });
   }
   function findLessonById(id) {
     if (state.generatedSchedule) {
@@ -8817,7 +8817,7 @@
                 </div>
             </div>
             <div id="step10-birdeye-scroll" role="region" aria-label="俯瞰（全クラス一覧）。縦横にスクロールできます" class="flex-1 min-h-0 overflow-auto overscroll-contain p-0 bg-slate-100 dark:bg-slate-950 custom-scrollbar">
-                <table class="w-full border-collapse table-fixed text-center min-w-[800px]">
+                <table class="border-collapse table-fixed text-center" style="width:max(100%, ${40 + DAYS3.length * PERIODS.length * 46}px)"><colgroup><col style="width:40px">${DAYS3.map(() => PERIODS.map(() => `<col style="width:46px">`).join("")).join("")}</colgroup>
                     <thead class="sticky top-0 z-30">
                         <tr>
                             <th class="w-10 bg-slate-200 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[8px] sticky left-0 z-40 dark:text-slate-300">Cls</th>
@@ -8878,7 +8878,7 @@
                                         <div class="absolute inset-0 bg-slate-900/60 opacity-0 dark:opacity-100 pointer-events-none z-0"></div>
                                         <div class="relative z-10 flex flex-col items-center w-full">
                                             ${lockIcon}${manualIcon}${patternLessonBadgeHtml(l)}${wholeGradeBadgeHtml(l)}
-                                            <span class="font-black leading-none text-[clamp(8px,1.2vw,14px)] tracking-tighter w-full text-center whitespace-nowrap overflow-hidden text-slate-800 dark:text-white" style="text-overflow:clip; min-width:2em;">${esc(l.subject)}</span>
+                                            <span class="font-black leading-none text-[clamp(10px,1.2vw,12px)] tracking-tighter w-full text-center whitespace-nowrap overflow-hidden text-slate-800 dark:text-white" title="${esc(l.subject)}">${esc(subjectShortName(l.subject))}</span>
                                             <span class="font-extrabold leading-none text-[clamp(8px,0.9vw,10px)] opacity-100 text-slate-700 dark:text-slate-200 mt-[1px] w-full text-center truncate px-0.5">${esc(lessonTeacherNameForClass(l, cls))}</span>
                                         </div>
                                     </div>
@@ -8940,7 +8940,7 @@
         rows = teachers.map((t) => t.id);
       else
         rows = (state.rooms || []).map((r) => r.name);
-      html += `<div id="step10-matrix-scroll" role="region" aria-label="全体一覧。縦横にスクロールできます" class="flex-1 min-h-0 overflow-auto overscroll-contain bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl custom-scrollbar relative shadow-inner"><table class="w-max border-collapse text-center table-fixed"><thead class="sticky top-0 z-20"><tr class="bg-slate-50 dark:bg-slate-800 border-b dark:border-slate-700"><th class="sticky left-0 bg-slate-50 dark:bg-slate-800 z-30 p-2 w-20 border-r dark:border-slate-700 font-black text-[9px] text-slate-500 dark:text-slate-300">Axis</th>${DAYS3.map((d, i) => `<th colspan="${PERIODS.length}" class="p-1 border-r dark:border-slate-700 font-black text-[10px] text-slate-500 dark:text-slate-300 ${i % 2 === 0 ? "bg-white dark:bg-slate-800" : "bg-slate-50 dark:bg-slate-900/50"}">${d}曜</th>`).join("")}</tr><tr class="bg-white dark:bg-slate-800 border-b dark:border-slate-700"><th class="sticky left-0 bg-white dark:bg-slate-800 z-30 p-1 border-r dark:border-slate-700 text-[8px] font-black text-slate-500 dark:text-slate-400">Period</th>${DAYS3.map((d, i) => PERIODS.map((p) => `<th class="p-1 w-[50px] border-r dark:border-slate-700 font-black text-[8px] text-slate-500 dark:text-slate-400 ${i % 2 === 0 ? "bg-white dark:bg-slate-800" : "bg-slate-50 dark:bg-slate-900/50"}">${p}</th>`).join("")).join("")}</tr></thead><tbody>`;
+      html += `<div id="step10-matrix-scroll" role="region" aria-label="全体一覧。縦横にスクロールできます" class="flex-1 min-h-0 overflow-auto overscroll-contain bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl custom-scrollbar relative shadow-inner"><table class="border-collapse text-center table-fixed" style="width:${80 + DAYS3.length * PERIODS.length * 50}px"><colgroup><col style="width:80px">${DAYS3.map(() => PERIODS.map(() => `<col style="width:50px">`).join("")).join("")}</colgroup><thead class="sticky top-0 z-20"><tr class="bg-slate-50 dark:bg-slate-800 border-b dark:border-slate-700"><th class="sticky left-0 bg-slate-50 dark:bg-slate-800 z-30 p-2 w-20 border-r dark:border-slate-700 font-black text-[9px] text-slate-500 dark:text-slate-300">Axis</th>${DAYS3.map((d, i) => `<th colspan="${PERIODS.length}" class="p-1 border-r dark:border-slate-700 font-black text-[10px] text-slate-500 dark:text-slate-300 ${i % 2 === 0 ? "bg-white dark:bg-slate-800" : "bg-slate-50 dark:bg-slate-900/50"}">${d}曜</th>`).join("")}</tr><tr class="bg-white dark:bg-slate-800 border-b dark:border-slate-700"><th class="sticky left-0 bg-white dark:bg-slate-800 z-30 p-1 border-r dark:border-slate-700 text-[8px] font-black text-slate-500 dark:text-slate-400">Period</th>${DAYS3.map((d, i) => PERIODS.map((p) => `<th class="p-1 w-[50px] border-r dark:border-slate-700 font-black text-[8px] text-slate-500 dark:text-slate-400 ${i % 2 === 0 ? "bg-white dark:bg-slate-800" : "bg-slate-50 dark:bg-slate-900/50"}">${p}</th>`).join("")).join("")}</tr></thead><tbody>`;
       html += rows.map((rowId) => {
         let rowName = rowId;
         if (state.matrixAxis === "teacher")
@@ -8998,7 +8998,7 @@
                             <div class="relative z-10 flex flex-col items-center w-full">
                                 ${lockIcon}${manualIcon}${patternLessonBadgeHtml(l)}${wholeGradeBadgeHtml(l)}
                                 ${lessons.length > 1 ? `<span class="absolute top-0 right-0 bg-rose-500 text-white text-[8px] px-0.5 rounded-bl">重</span>` : ""}
-                                <div class="font-black text-[clamp(9px,1vw,12px)] w-full truncate leading-tight text-slate-800 dark:text-white">${esc(l.subject)}</div>
+                                <div class="font-black text-[clamp(9px,1vw,12px)] w-full truncate leading-tight text-slate-800 dark:text-white" title="${esc(l.subject)}">${esc(subjectShortName(l.subject))}</div>
                                 <div class="text-[8px] font-extrabold opacity-100 text-slate-700 dark:text-slate-200 w-full truncate leading-none mt-0.5">${subT}</div>
                             </div>
                         </div>
