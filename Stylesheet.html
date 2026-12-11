@@ -18,11 +18,34 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .lesson-cell { @apply select-none; -webkit-user-drag: none; }
 }
 </style><style>
-/* スペース版 theme.css からの追加分（v17.11.0） */
+/* スペース版 theme.css からの追加分（v17.12.0） */
 .custom-scrollbar { overscroll-behavior: contain; }
-/* 常時診断バー（単位2a）: 文字入力中は折りたたんで入力領域を邪魔しない。 */
-#diagnosis-bar { max-height: 52px; opacity: 1; overflow: hidden; transition-property: max-height, opacity, margin; transition-duration: 200ms; transition-timing-function: ease-out; }
-#diagnosis-bar.diagnosis-collapsed { max-height: 0; opacity: 0; margin-top: 0; pointer-events: none; }
+/* 統合ボトムバー（第6弾・順序3）: 高さ52pxの1段。文字入力で
+   キーボードが開いた際は自動退避して入力領域を邪魔しない。 */
+#bottom-bar { max-height: 52px; opacity: 1; overflow: hidden; transition-property: max-height, opacity, margin, padding; transition-duration: 200ms; transition-timing-function: ease-out; }
+#bottom-bar.bottom-bar-retreated { max-height: 0; opacity: 0; margin-top: 0; padding-top: 0; border-top-width: 0; pointer-events: none; }
+/* 作業カード（第6弾・順序3）: 旧ステップ画面部品の内側スクロールは
+   カード内では解除し、メインのスクロール1本に寄せる。
+   ダッシュボードだけは固定高さで内側スクロール。 */
+.step-layout section.work-card { flex: none; }
+.work-card-body > div { height: auto; max-height: none; }
+.work-card-body > div:not(.dashboard-wrap) { min-height: max-content; }
+.work-card-body > div:not(.dashboard-wrap) > div { flex: 0 0 auto; min-height: max-content; }
+#step9-table-scroll { flex: none; height: min(50dvh, 420px); max-height: 50dvh; }
+/* スマホ向け表・グリッド最適化（第6弾・順序4） */
+#step9-card-scroll { flex: none; height: min(50dvh, 420px); max-height: 50dvh; }
+.lesson-cell { min-width: 0; }
+.work-card-body > div.overflow-y-auto, .work-card-body > div.overflow-auto { overflow: visible; }
+.dashboard-wrap { height: min(76dvh, 900px); min-height: 420px; display: flex; flex-direction: column; }
+.dashboard-wrap > div { height: 100%; flex: 1; min-height: 0; }
+.step-aside .grid { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 768px) and (max-width: 1023px) {
+  .step-layout { padding-inline: 12px; }
+  .work-card-body { padding-inline: 12px; }
+}
+@media (min-width: 1024px) {
+  .step-aside { position: sticky; top: 0; max-height: calc(100dvh - 150px); overflow-y: auto; overscroll-behavior: contain; }
+}
 @media (prefers-reduced-motion: reduce) {
   .fade-in { animation: none; }
   * { transition-duration: 0.01ms !important; }

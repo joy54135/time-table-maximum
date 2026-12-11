@@ -1,5 +1,5 @@
 /**
- * 時間割NAVI Ver 17.11.0 (GAS版) — サーバー純粋モジュール一式。
+ * 時間割NAVI Ver 17.12.0 (GAS版) — サーバー純粋モジュール一式。
  * スペース版 server/src/engine/ と validation.ts を単一ソースとして
  * build/build.mjs でバンドル生成したファイル。直接編集しないこと。
  * 公開関数は globalThis.__TT 経由（generateSchedule / buildExportSheets /
