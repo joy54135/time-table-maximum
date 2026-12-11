@@ -1,5 +1,5 @@
 /**
- * 時間割ナビ Ver 17.8.0 (GAS版) — サーバー純粋モジュール一式。
+ * 時間割NAVI Ver 17.9.0 (GAS版) — サーバー純粋モジュール一式。
  * スペース版 server/src/engine/ と validation.ts を単一ソースとして
  * build/build.mjs でバンドル生成したファイル。直接編集しないこと。
  * 公開関数は globalThis.__TT 経由（generateSchedule / buildExportSheets /
@@ -3462,7 +3462,7 @@ ${subT}`;
       format: HOKYO_LINK_FORMAT,
       version: HOKYO_LINK_VERSION,
       exportedAt: options.exportedAt || new Date().toISOString(),
-      source: { app: "時間割ナビ（旧Smart TimeTable）", appVersion: options.appVersion },
+      source: { app: "時間割NAVI（旧Smart TimeTable）", appVersion: options.appVersion },
       classes,
       grades: state.grades || {},
       teachers,
