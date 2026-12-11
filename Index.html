@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Smart TimeTable - Ver 17.5.0</title>
+    <title>Smart TimeTable - Ver 17.6.0</title>
 
     <!-- 外部ライブラリ（旧GAS版と同一） -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -53,17 +53,23 @@
             <!-- 各ステップのコンテンツ表示エリア -->
             <div id="step-content" class="fade-in flex-1 overflow-y-auto custom-scrollbar flex flex-col relative min-h-0 pr-1"></div>
 
+            <!-- 常時診断バー（単位2a）: ステップ送りボタンの上に固定表示 -->
+            <div id="diagnosis-bar" class="shrink-0"></div>
+
             <!-- 下部ナビゲーション -->
             <div class="relative flex justify-between items-center mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 shrink-0" id="bottom-navigation">
                 <button id="btn-prev" class="m3-btn-secondary w-[80px] md:w-[120px] relative z-10 !text-xs">戻る</button>
                 <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none select-none hidden md:flex">
                     <div class="text-[11px] font-black text-slate-800 dark:text-slate-100 leading-none">Smart TimeTable</div>
-                    <div class="text-[8px] font-bold text-indigo-500 dark:text-indigo-400 uppercase tracking-[0.2em] mt-1 opacity-80">Ver 17.5.0</div>
+                    <div class="text-[8px] font-bold text-indigo-500 dark:text-indigo-400 uppercase tracking-[0.2em] mt-1 opacity-80">Ver 17.6.0</div>
                 </div>
                 <button id="btn-next" class="m3-btn-primary w-[140px] md:w-[180px] relative z-10 !text-xs"><span id="btn-next-text">次へ進む</span></button>
             </div>
         </div>
     </div>
+
+    <!-- 診断詳細ボトムシート（単位2a） -->
+    <div id="diagnosis-sheet"></div>
 
     <!-- 汎用モーダル (確認ダイアログ等に使用) -->
     <div id="modal-overlay" class="fixed inset-0 z-[150] flex items-center justify-center hidden p-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm transition-all">

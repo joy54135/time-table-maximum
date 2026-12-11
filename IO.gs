@@ -1,5 +1,5 @@
 /**
- * Smart TimeTable Ver 17.5.0 (GAS版) — スプレッドシート・ドライブ連携
+ * Smart TimeTable Ver 17.6.0 (GAS版) — スプレッドシート・ドライブ連携
  *
  * シート内容そのもの（値・色・レイアウト）は Engine.gs 内の
  * buildExportSheets() が作るシートモデルが正であり、ここではその
@@ -44,6 +44,7 @@ function ttRenderSheetModel_(sheet, model) {
     wraps.push(new Array(maxCol).fill(false));
   }
   var borderCells = [];
+  var patternCells = [];
   model.cells.forEach(function (m, k) {
     var parts = k.split(",");
     var row = Number(parts[0]) - 1;
@@ -57,6 +58,9 @@ function ttRenderSheetModel_(sheet, model) {
     if (m.valign) vAligns[row][col] = m.valign;
     if (m.wrap) wraps[row][col] = true;
     if (m.border) borderCells.push([row + 1, col + 1]);
+    // 差分コマの印（単位2e）: xlsx版の網掛け＋太枠を、シート側では
+    // 太枠（SOLID_MEDIUM）で表す。凡例はシート末尾に印字済み。
+    if (m.patternMark) patternCells.push([row + 1, col + 1]);
   });
 
   var range = sheet.getRange(1, 1, maxRow, maxCol);
@@ -79,6 +83,12 @@ function ttRenderSheetModel_(sheet, model) {
       .getRange(pos[0], pos[1])
       .setBorder(true, true, true, true, false, false, "#bfbfbf",
         SpreadsheetApp.BorderStyle.SOLID);
+  });
+  patternCells.forEach(function (pos) {
+    sheet
+      .getRange(pos[0], pos[1])
+      .setBorder(true, true, true, true, false, false, "#334155",
+        SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
   });
   model.merges.forEach(function (merge) {
     if (merge.numRows > 1 || merge.numCols > 1) {

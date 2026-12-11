@@ -1,9 +1,10 @@
 /**
- * Smart TimeTable Ver 17.5.0 (GAS版) — 通信エンドポイント管理
+ * Smart TimeTable Ver 17.6.0 (GAS版) — 通信エンドポイント管理
  *
- * スペース版 17.4.54 の改善（点検項目1〜9、補教連携書き出し、
- * 全体設計第1弾、標準セット、学年一括設定等の手間削減、実機検証の修正）
- * を反映した版。画面・操作・文言・保存データ形式はスペース版と同一で、
+ * スペース版 17.5.6 の改善（全体設計第2弾: 週パターンの基本設定、
+ * パターン別時数と年間調整枠、常時診断バーと仮生成の逃げ道、
+ * パターン別グリッドと予約枠付き2段階生成、補教連携JSON v2、
+ * 印刷用Excelのパターン別シート）を反映した版。画面・操作・文言・保存データ形式はスペース版と同一で、
  * localStorageキー tt_v17_4_0_* も共通（端末データ互換）。
  *
  * 入口は2つあるが、どちらも apiDispatch() を通る:
@@ -80,11 +81,26 @@ function apiDispatch(payload) {
           message: "入力データを確認してください: " + invalidGenerate,
         };
       }
+      // 単位2c: 部分再生成の範囲（表示中パターンのみ／全パターン）と
+      // 表示中パターン。検証はスペース版 actions.ts と同じ許容範囲に絞る。
+      var partialScope =
+        payload.partialScope === "current" || payload.partialScope === "all"
+          ? payload.partialScope
+          : undefined;
+      var activePatternId =
+        typeof payload.activePatternId === "string" &&
+        payload.activePatternId.length <= 64
+          ? payload.activePatternId
+          : undefined;
       var result = __TT.generateSchedule(
         payload.state,
         payload.currentSchedule || null,
         payload.unassigned || null,
-        { mode: payload.mode }
+        {
+          mode: payload.mode,
+          partialScope: partialScope,
+          activePatternId: activePatternId,
+        }
       );
       return ttJsonSafe_({
         success: true,
