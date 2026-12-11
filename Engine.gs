@@ -1,5 +1,5 @@
 /**
- * 時間割NAVI Ver 17.10.0 (GAS版) — サーバー純粋モジュール一式。
+ * 時間割NAVI Ver 17.11.0 (GAS版) — サーバー純粋モジュール一式。
  * スペース版 server/src/engine/ と validation.ts を単一ソースとして
  * build/build.mjs でバンドル生成したファイル。直接編集しないこと。
  * 公開関数は globalThis.__TT 経由（generateSchedule / buildExportSheets /
@@ -8,6 +8,33 @@
  */
 (() => {
   // ../../ts-spaces/smart-timetable/server/src/engine/validator.ts
+  function teacherPeriodsOnDay(schedule, day, teacherId, PERIODS) {
+    const periods = new Set;
+    PERIODS.forEach((p) => {
+      const ls = schedule[day]?.[p];
+      if (ls && ls.some((l) => (l.teacherIds || []).includes(teacherId))) {
+        periods.add(p);
+      }
+    });
+    return periods;
+  }
+  function consecutiveExcess(lesson, day, period, schedule, limit, PERIODS) {
+    let excess = 0;
+    const len = lesson.length || 1;
+    (lesson.teacherIds || []).forEach((tid) => {
+      const periods = teacherPeriodsOnDay(schedule, day, tid, PERIODS);
+      for (let i = 0;i < len; i++)
+        periods.add(period + i);
+      let run = 0;
+      const maxP = Math.max(...PERIODS, period + len - 1);
+      for (let p = 1;p <= maxP; p++) {
+        run = periods.has(p) ? run + 1 : 0;
+        if (run - limit > excess)
+          excess = run - limit;
+      }
+    });
+    return excess;
+  }
   function checkStrictRules(lesson, day, period, schedule, _state, rules, pLevels, PERIODS) {
     if (!rules)
       return { valid: true };
@@ -52,6 +79,12 @@
           return { valid: false, reason: "連続授業の午後配置" };
       }
     }
+    const maxConsecutive = parseInt(rules.maxConsecutiveTeacherPeriods) || 0;
+    if (isStrict("maxConsecutiveTeacherPeriods") && maxConsecutive > 0) {
+      if (consecutiveExcess(lesson, day, period, schedule, maxConsecutive, PERIODS) > 0) {
+        return { valid: false, reason: "教員の連続授業上限" };
+      }
+    }
     return { valid: true };
   }
   function calcRulePenalty(lesson, day, period, schedule, state, rules, pLevels, PERIODS) {
@@ -88,6 +121,25 @@
     if (isEffort("limitContinuousToSpecificPeriods") && rules.limitContinuousToSpecificPeriods && (lesson.length || 1) >= 2) {
       if (period > 3)
         penalty += 200;
+    }
+    const maxConsecutive = parseInt(rules.maxConsecutiveTeacherPeriods) || 0;
+    if (isEffort("maxConsecutiveTeacherPeriods") && maxConsecutive > 0) {
+      penalty += 400 * consecutiveExcess(lesson, day, period, schedule, maxConsecutive, PERIODS);
+    }
+    const minDailyFree = parseInt(rules.minDailyFreePeriods) || 0;
+    if (minDailyFree > 0) {
+      const grade = String(lesson.targets?.[0] || "").split("-")[0] ?? "";
+      const dayPeriods = parseInt(state?.periods?.[grade]?.[day]) || Math.max(...PERIODS);
+      const len = lesson.length || 1;
+      (lesson.teacherIds || []).forEach((tid) => {
+        const periods = teacherPeriodsOnDay(schedule, day, tid, PERIODS);
+        for (let i = 0;i < len; i++)
+          periods.add(period + i);
+        const taught = [...periods].filter((p) => p <= dayPeriods).length;
+        const free = dayPeriods - taught;
+        if (free < minDailyFree)
+          penalty += 300 * (minDailyFree - free);
+      });
     }
     if (rules.avoidSpecificTimes?.length > 0) {
       for (const r of rules.avoidSpecificTimes) {
@@ -344,10 +396,120 @@
     const year = parseFiscalYear(value);
     return year === null ? "" : `${year}年度`;
   }
+
+  // ../../ts-spaces/smart-timetable/server/src/engine/schoolLevel.ts
+  function isPlainObject2(v) {
+    return !!v && typeof v === "object" && !Array.isArray(v);
+  }
+  function normalizeSchoolLevel(value) {
+    return value === "juniorHigh" ? "juniorHigh" : "elementary";
+  }
+  var JUNIOR_HIGH_HOMEROOM_SUBJECT_ALIASES = [
+    "道徳",
+    "特別の教科道徳",
+    "学活",
+    "学級活動",
+    "特活",
+    "特別活動",
+    "総合",
+    "総合的な学習の時間",
+    "総合的な探究の時間"
+  ];
+  function normalizeSubjectName(name) {
+    if (typeof name !== "string")
+      return "";
+    return name.normalize("NFKC").replace(/[（(].*?[）)]/g, "").replace(/[\s　・･]/g, "").trim();
+  }
+  function isJuniorHighHomeroomSubjectName(name) {
+    const normalized = normalizeSubjectName(name);
+    if (!normalized)
+      return false;
+    return JUNIOR_HIGH_HOMEROOM_SUBJECT_ALIASES.includes(normalized);
+  }
+  function isHomeroomBulkTargetSubject(schoolLevel, subject) {
+    if (normalizeSchoolLevel(schoolLevel) !== "juniorHigh")
+      return true;
+    const name = typeof subject === "string" ? subject : subject?.name;
+    return isJuniorHighHomeroomSubjectName(name);
+  }
+  function lessonTeacherIds(lesson) {
+    const ids = [];
+    const push = (id) => {
+      if (typeof id === "string" && id && !ids.includes(id))
+        ids.push(id);
+    };
+    if (isPlainObject2(lesson)) {
+      if (Array.isArray(lesson.teacherIds))
+        lesson.teacherIds.forEach(push);
+      push(lesson.teacherId);
+      if (Array.isArray(lesson.teachers)) {
+        lesson.teachers.forEach((t) => teacherIdsOf(t).forEach(push));
+      }
+    }
+    return ids;
+  }
+  function teacherIdsOf(entry) {
+    const ids = [];
+    const push = (id) => {
+      if (typeof id === "string" && id && !ids.includes(id))
+        ids.push(id);
+    };
+    if (typeof entry === "string")
+      push(entry);
+    if (isPlainObject2(entry)) {
+      push(entry.id);
+      push(entry.teacherId);
+      if (Array.isArray(entry.teacherIds))
+        entry.teacherIds.forEach(push);
+      if (Array.isArray(entry.teachers)) {
+        entry.teachers.forEach((t) => teacherIdsOf(t).forEach(push));
+      }
+    }
+    return ids;
+  }
+  var PLACEMENT_PRIORITY = {
+    wholeGrade: 0,
+    expansion: 1,
+    special: 2,
+    normal: 3
+  };
+  function lessonKindHints(lesson) {
+    if (!isPlainObject2(lesson))
+      return [];
+    return [lesson.intentTag, lesson.blockType, lesson.specialType, lesson.type].filter((v) => typeof v === "string").map((v) => v.trim().toLowerCase());
+  }
+  function lessonPlacementPriority(lesson) {
+    const hints = lessonKindHints(lesson);
+    if (hints.some((h) => ["whole-grade", "wholegrade", "grade-wide", "gradewide"].includes(h))) {
+      return PLACEMENT_PRIORITY.wholeGrade;
+    }
+    if (hints.includes("expansion"))
+      return PLACEMENT_PRIORITY.expansion;
+    if (hints.some((h) => ["tt", "exchange", "special", "joint", "split"].includes(h)) || typeof lesson?.id === "string" && lesson.id.startsWith("sp_")) {
+      return PLACEMENT_PRIORITY.special;
+    }
+    return PLACEMENT_PRIORITY.normal;
+  }
+  function compareLessonPlacementOrder(a, b, difficultyOf) {
+    const priorityDiff = lessonPlacementPriority(a) - lessonPlacementPriority(b);
+    if (priorityDiff !== 0)
+      return priorityDiff;
+    const difficulty = (lesson) => {
+      if (difficultyOf) {
+        const value = difficultyOf(lesson);
+        return Number.isFinite(value) ? value : 0;
+      }
+      const targets = Array.isArray(lesson?.targets) ? lesson.targets.length : 0;
+      const teachers = lessonTeacherIds(lesson).length;
+      const length = parseFloat(lesson?.length) || 1;
+      return targets * 80 + teachers * 80 + length * 100;
+    };
+    return difficulty(b) - difficulty(a);
+  }
   // ../../ts-spaces/smart-timetable/server/src/engine/coordinate.ts
   var INTENT_TAGS = ["normal", "exchange", "tt", "expansion", "whole-grade"];
   var DAY_ORDER = ["月", "火", "水", "木", "金", "土", "日"];
-  function isPlainObject2(v) {
+  function isPlainObject3(v) {
     return !!v && typeof v === "object" && !Array.isArray(v);
   }
   function deepClone(v) {
@@ -386,7 +548,7 @@
     return null;
   }
   function annotateRequirementLesson(lesson, patternId = DEFAULT_PATTERN_ID) {
-    if (!isPlainObject2(lesson))
+    if (!isPlainObject3(lesson))
       return lesson;
     lesson.requirementId = lesson.id;
     lesson.intentTag = normalizeIntentTag(lesson);
@@ -398,7 +560,7 @@
   }
   function normalizeScheduleCoordinates(schedule, unassigned, patternId = DEFAULT_PATTERN_ID) {
     const startSlotById = {};
-    if (isPlainObject2(schedule)) {
+    if (isPlainObject3(schedule)) {
       const days = Object.keys(schedule).sort((a, b) => {
         const ia = DAY_ORDER.indexOf(a);
         const ib = DAY_ORDER.indexOf(b);
@@ -406,7 +568,7 @@
       });
       for (const day of days) {
         const dayObj = schedule[day];
-        if (!isPlainObject2(dayObj))
+        if (!isPlainObject3(dayObj))
           continue;
         const periods = Object.keys(dayObj).map((p) => parseInt(p, 10)).filter((p) => Number.isFinite(p)).sort((a, b) => a - b);
         for (const period of periods) {
@@ -414,7 +576,7 @@
           if (!Array.isArray(cell))
             continue;
           for (const lesson of cell) {
-            if (isPlainObject2(lesson) && lesson.id !== undefined && !startSlotById[lesson.id]) {
+            if (isPlainObject3(lesson) && lesson.id !== undefined && !startSlotById[lesson.id]) {
               startSlotById[lesson.id] = { patternId, day, period };
             }
           }
@@ -422,14 +584,14 @@
       }
       for (const day of Object.keys(schedule)) {
         const dayObj = schedule[day];
-        if (!isPlainObject2(dayObj))
+        if (!isPlainObject3(dayObj))
           continue;
         for (const period of Object.keys(dayObj)) {
           const cell = dayObj[period];
           if (!Array.isArray(cell))
             continue;
           for (const lesson of cell) {
-            if (!isPlainObject2(lesson))
+            if (!isPlainObject3(lesson))
               continue;
             const slot = startSlotById[lesson.id] || {
               patternId,
@@ -448,7 +610,7 @@
     }
     if (Array.isArray(unassigned)) {
       for (const lesson of unassigned) {
-        if (!isPlainObject2(lesson))
+        if (!isPlainObject3(lesson))
           continue;
         lesson.requirementId = lesson.id;
         lesson.intentTag = normalizeIntentTag(lesson);
@@ -464,7 +626,7 @@
     const seen = new Set;
     const reservations = [];
     const collect = (lesson) => {
-      if (!isPlainObject2(lesson) || !lesson.reservation)
+      if (!isPlainObject3(lesson) || !lesson.reservation)
         return;
       const key = `${lesson.reservation.kind}|${lesson.reservation.requirementId}|${slotKey(lesson.reservation.slot)}`;
       if (seen.has(key))
@@ -472,10 +634,10 @@
       seen.add(key);
       reservations.push(deepClone(lesson.reservation));
     };
-    if (isPlainObject2(schedule)) {
+    if (isPlainObject3(schedule)) {
       for (const day of Object.keys(schedule)) {
         const dayObj = schedule[day];
-        if (!isPlainObject2(dayObj))
+        if (!isPlainObject3(dayObj))
           continue;
         for (const period of Object.keys(dayObj)) {
           const cell = dayObj[period];
@@ -489,30 +651,410 @@
     return reservations;
   }
   function unwrapSchedule(schedule, patternId = DEFAULT_PATTERN_ID) {
-    if (!isPlainObject2(schedule))
+    if (!isPlainObject3(schedule))
       return schedule ?? null;
-    if (isPlainObject2(schedule[patternId]))
+    if (isPlainObject3(schedule[patternId]))
       return schedule[patternId];
     if (Object.keys(schedule).some((k) => DAY_ORDER.includes(k)))
       return schedule;
-    const firstKey = Object.keys(schedule).find((k) => isPlainObject2(schedule[k]));
+    const firstKey = Object.keys(schedule).find((k) => isPlainObject3(schedule[k]));
     return firstKey ? schedule[firstKey] : schedule;
+  }
+
+  // ../../ts-spaces/smart-timetable/server/src/engine/defaults.ts
+  function weeklyHoursFromAnnual(annualHours, grade, schoolLevel) {
+    const annual = Number(annualHours) || 0;
+    if (annual <= 0)
+      return 0;
+    const weeks = normalizeSchoolLevel(schoolLevel) === "juniorHigh" ? 35 : grade === 1 ? 34 : 35;
+    return Math.round(annual / weeks);
+  }
+  var SPECIALIST_PRESET_MARKER = "specialist-preset";
+  function effectiveTeacherId(override, homeroomId, context) {
+    if (override?.teacherId)
+      return String(override.teacherId);
+    if (override?.assignedVia === SPECIALIST_PRESET_MARKER)
+      return "";
+    if (context && !isHomeroomBulkTargetSubject(context.schoolLevel, context.subjectName)) {
+      return "";
+    }
+    return homeroomId ? String(homeroomId) : "";
+  }
+
+  // ../../ts-spaces/smart-timetable/server/src/engine/specialTemplates.ts
+  function isPlainObject4(v) {
+    return !!v && typeof v === "object" && !Array.isArray(v);
+  }
+  function num(v) {
+    const n = parseInt(v, 10);
+    return Number.isFinite(n) ? n : 0;
+  }
+  function intentTagForSpecialType(type) {
+    if (type === "whole-grade")
+      return "whole-grade";
+    if (type === "expansion")
+      return "expansion";
+    if (type === "tt")
+      return "tt";
+    if (type === "exchange")
+      return "exchange";
+    return;
+  }
+  function isWholeGradeBlock(block) {
+    if (!isPlainObject4(block))
+      return false;
+    return block.type === "whole-grade" || block.blockType === "whole-grade" || block.intentTag === "whole-grade";
+  }
+  function isExpansionBlock(block) {
+    if (!isPlainObject4(block))
+      return false;
+    return block.type === "expansion" || block.blockType === "expansion" || block.intentTag === "expansion";
+  }
+  function normalizeExpansionGroups(block) {
+    if (!isPlainObject4(block))
+      return [];
+    if (Array.isArray(block.groups) && block.groups.length > 0) {
+      return block.groups.filter((g) => isPlainObject4(g)).map((g) => {
+        const group = {
+          teacherId: typeof g.teacherId === "string" ? g.teacherId : "",
+          room: typeof g.room === "string" && g.room ? g.room : "通常教室"
+        };
+        if (typeof g.label === "string" && g.label.trim()) {
+          group.label = g.label.trim();
+        }
+        return group;
+      });
+    }
+    return (Array.isArray(block.teachers) ? block.teachers : []).filter((t) => t?.id).map((t) => ({ teacherId: t.id, room: "通常教室" }));
+  }
+  function lessonRooms(lesson) {
+    if (!isPlainObject4(lesson))
+      return [];
+    if (Array.isArray(lesson.rooms) && lesson.rooms.length > 0) {
+      return lesson.rooms.filter((r) => typeof r === "string" && r);
+    }
+    return typeof lesson.room === "string" && lesson.room ? [lesson.room] : [];
+  }
+  function countRoomUse(lessons, room) {
+    let count = 0;
+    (Array.isArray(lessons) ? lessons : []).forEach((l) => {
+      lessonRooms(l).forEach((r) => {
+        if (r === room)
+          count++;
+      });
+    });
+    return count;
+  }
+  function gradeClasses(state, grade) {
+    const g = num(grade);
+    if (g <= 0)
+      return [];
+    const count = num(state?.grades?.[g] ?? state?.grades?.[String(g)]);
+    if (count > 0) {
+      return Array.from({ length: count }, (_, i) => `${g}-${i + 1}`);
+    }
+    if (isPlainObject4(state?.grades) && Object.keys(state.grades).length > 0) {
+      return [];
+    }
+    return Object.keys(state?.classAssignments || {}).filter((cls) => num(cls.split("-")[0]) === g);
+  }
+  function resolveSpecialBlockTargets(state, block, activeClasses) {
+    if (!isPlainObject4(block))
+      return [];
+    let targets;
+    if (isWholeGradeBlock(block) && num(block.grade) > 0) {
+      targets = gradeClasses(state, block.grade);
+    } else {
+      targets = Array.isArray(block.targets) ? block.targets.filter((cls) => typeof cls === "string" && cls) : [];
+    }
+    if (activeClasses) {
+      const active = new Set(activeClasses);
+      targets = targets.filter((cls) => active.has(cls));
+    }
+    return targets;
+  }
+  function resolveClassTeacherId(state, block, cls) {
+    const explicit = isPlainObject4(block?.classTeachers) ? block.classTeachers[cls] : "";
+    if (typeof explicit === "string" && explicit)
+      return explicit;
+    const cd = state?.classAssignments?.[cls] || {};
+    const subject = (Array.isArray(state?.subjects) ? state.subjects : []).find((s) => s.id === block?.subjectId);
+    return effectiveTeacherId(cd.overrides?.[block?.subjectId] || {}, cd.homeroom, {
+      schoolLevel: state?.schoolLevel,
+      subjectName: subject?.name
+    });
+  }
+  function isClassTeacherMode(block) {
+    return isWholeGradeBlock(block) && block.teacherMode !== "grade";
+  }
+  function resolveSpecialBlockClassTeachers(state, block, targets) {
+    const classes = targets || resolveSpecialBlockTargets(state, block);
+    const classTeachers = {};
+    const unresolvedClasses = [];
+    classes.forEach((cls) => {
+      const tid = resolveClassTeacherId(state, block, cls);
+      if (tid)
+        classTeachers[cls] = tid;
+      else
+        unresolvedClasses.push(cls);
+    });
+    return { classTeachers, unresolvedClasses };
+  }
+  function resolveSpecialBlockTeacherIds(state, block, targets) {
+    if (!isPlainObject4(block))
+      return [];
+    if (isExpansionBlock(block)) {
+      return [
+        ...new Set(normalizeExpansionGroups(block).map((g) => g.teacherId).filter(Boolean))
+      ];
+    }
+    if (isClassTeacherMode(block)) {
+      const { classTeachers } = resolveSpecialBlockClassTeachers(state, block, targets);
+      return [...new Set(Object.values(classTeachers))];
+    }
+    const ids = [];
+    (Array.isArray(block.teachers) ? block.teachers : []).forEach((t) => {
+      const id = typeof t === "string" ? t : t?.id;
+      if (typeof id === "string" && id && !ids.includes(id))
+        ids.push(id);
+    });
+    return ids;
+  }
+  function buildSpecialBlockLessons(state, block, options = {}) {
+    if (!isPlainObject4(block))
+      return [];
+    const targets = resolveSpecialBlockTargets(state, block, options.activeClasses);
+    if (targets.length === 0)
+      return [];
+    const teacherMap = {};
+    (Array.isArray(state?.teachers) ? state.teachers : []).forEach((t) => {
+      if (t?.id)
+        teacherMap[t.id] = t.name;
+    });
+    const subjectName = (Array.isArray(state?.subjects) ? state.subjects : []).find((s) => s.id === block.subjectId)?.name || "特殊";
+    const hours = Math.max(0, num(block.hours));
+    const fTimes = (Array.isArray(block.fixedTimes) ? block.fixedTimes : []).slice();
+    const classMode = isClassTeacherMode(block);
+    const classTeacherIds = classMode ? resolveSpecialBlockTeacherIds(state, block, targets) : [];
+    const expansion = isExpansionBlock(block);
+    const expansionGroups = expansion ? normalizeExpansionGroups(block) : [];
+    const tMap = {};
+    (Array.isArray(block.teachers) ? block.teachers : []).forEach((t) => {
+      if (t?.id)
+        tMap[t.id] = num(t.hours);
+    });
+    const lessons = [];
+    for (let i = 0;i < hours; i++) {
+      let tIds;
+      if (expansion) {
+        tIds = expansionGroups.map((g) => g.teacherId).filter(Boolean);
+      } else if (classMode) {
+        tIds = [...classTeacherIds];
+      } else {
+        tIds = [];
+        (Array.isArray(block.teachers) ? block.teachers : []).forEach((t) => {
+          if (t?.id && (tMap[t.id] || 0) > 0) {
+            tIds.push(t.id);
+            tMap[t.id] = (tMap[t.id] || 0) - 1;
+          }
+        });
+      }
+      const fTime = fTimes.length > 0 ? fTimes.shift() : null;
+      const lesson = {
+        id: `sp_${block.id}_${i}`,
+        subjectId: block.subjectId,
+        subject: subjectName,
+        targets: [...targets],
+        teacherIds: tIds,
+        teacherName: tIds.map((id) => teacherMap[id] || "").filter(Boolean).join(","),
+        room: block.room || "通常教室",
+        isSpecialist: true,
+        length: 1,
+        totalHours: block.hours,
+        type: "special",
+        intentTag: block.intentTag || intentTagForSpecialType(block.type),
+        blockType: block.blockType || block.type,
+        limitOnePerDay: block.limitOnePerDay === true,
+        isFixed: !!fTime,
+        fixedTime: fTime
+      };
+      if (expansion) {
+        lesson.grade = num(block.grade) || num(String(targets[0] || "").split("-")[0]) || undefined;
+        lesson.groups = expansionGroups.map((g) => ({
+          ...g,
+          teacherName: teacherMap[g.teacherId] || ""
+        }));
+        lesson.rooms = expansionGroups.map((g) => g.room || "通常教室");
+        lesson.room = lesson.rooms.find((r) => r && r !== "通常教室") || "通常教室";
+      }
+      if (isWholeGradeBlock(block)) {
+        lesson.grade = num(block.grade) || undefined;
+        lesson.teacherMode = classMode ? "class" : "grade";
+        if (classMode) {
+          lesson.classTeachers = resolveSpecialBlockClassTeachers(state, block, targets).classTeachers;
+        }
+      }
+      if (options.scope)
+        lesson.scope = options.scope;
+      lessons.push(lesson);
+    }
+    return lessons;
+  }
+
+  // ../../ts-spaces/smart-timetable/server/src/engine/meetingGroups.ts
+  var MEETING_DAYS = ["月", "火", "水", "木", "金"];
+  function isPlainObject5(v) {
+    return !!v && typeof v === "object" && !Array.isArray(v);
+  }
+  function clampTimesPerWeek(v) {
+    const n = parseInt(v, 10);
+    if (!Number.isFinite(n))
+      return 1;
+    return Math.max(1, Math.min(5, n));
+  }
+  function parseMeetingSlot(slot) {
+    const m = String(slot ?? "").match(/^([月火水木金])-(\d+)$/);
+    if (!m)
+      return null;
+    const period = parseInt(m[2], 10);
+    if (!Number.isFinite(period) || period < 1 || period > 12)
+      return null;
+    return { day: m[1], period };
+  }
+  function sortSlots(slots) {
+    return [...new Set(slots)].sort((a, b) => {
+      const pa = parseMeetingSlot(a);
+      const pb = parseMeetingSlot(b);
+      if (!pa || !pb)
+        return 0;
+      const byDay = MEETING_DAYS.indexOf(pa.day) - MEETING_DAYS.indexOf(pb.day);
+      return byDay !== 0 ? byDay : pa.period - pb.period;
+    });
+  }
+  function normalizeMeetingGroups(state) {
+    const teacherIds = new Set((Array.isArray(state?.teachers) ? state.teachers : []).map((t) => t?.id).filter(Boolean));
+    const raw = Array.isArray(state?.meetingGroups) ? state.meetingGroups : [];
+    const seenIds = new Set;
+    const groups = [];
+    raw.forEach((g, i) => {
+      if (!isPlainObject5(g))
+        return;
+      let id = typeof g.id === "string" && g.id ? g.id : `mg_${i + 1}`;
+      while (seenIds.has(id))
+        id = `${id}_x`;
+      seenIds.add(id);
+      const members = [];
+      (Array.isArray(g.teacherIds) ? g.teacherIds : []).forEach((tid) => {
+        if (typeof tid === "string" && teacherIds.has(tid) && !members.includes(tid)) {
+          members.push(tid);
+        }
+      });
+      groups.push({
+        id,
+        name: typeof g.name === "string" && g.name.trim() ? g.name : "会議",
+        teacherIds: members,
+        timesPerWeek: clampTimesPerWeek(g.timesPerWeek),
+        fixedSlots: sortSlots((Array.isArray(g.fixedSlots) ? g.fixedSlots : []).filter((s) => parseMeetingSlot(s) !== null))
+      });
+    });
+    return groups;
+  }
+  function maxPeriodForDay(state, day) {
+    let max = 0;
+    const periods = isPlainObject5(state?.periods) ? state.periods : {};
+    Object.values(periods).forEach((byDay) => {
+      const n = parseInt(byDay?.[day], 10);
+      if (Number.isFinite(n) && n > max)
+        max = n;
+    });
+    return max > 0 ? max : 6;
+  }
+  function teacherById(state) {
+    return new Map((Array.isArray(state?.teachers) ? state.teachers : []).map((t) => [t.id, t]));
+  }
+  function slotHasGroupLesson(schedule, group, day, period) {
+    const cell = schedule?.[day]?.[period];
+    if (!Array.isArray(cell))
+      return false;
+    return cell.some((l) => (Array.isArray(l?.teacherIds) ? l.teacherIds : []).some((tid) => group.teacherIds.includes(tid)));
+  }
+  function isCommonFreeSlot(state, schedule, group, day, period, patternId) {
+    if (group.teacherIds.length < 2)
+      return false;
+    if (period < 1 || period > maxPeriodForDay(state, day))
+      return false;
+    const slot = `${day}-${period}`;
+    if (state?.globalBlocks?.[slot])
+      return false;
+    if (slotHasGroupLesson(schedule, group, day, period))
+      return false;
+    if (group.fixedSlots.includes(slot))
+      return true;
+    const teachers = teacherById(state);
+    return group.teacherIds.every((tid) => {
+      const t = teachers.get(tid);
+      return !t || !isNgAt(t.ngTimes, slot, patternId);
+    });
+  }
+  function securedMeetingSlots(state, schedule, group, patternId) {
+    const slots = [];
+    MEETING_DAYS.forEach((day) => {
+      const max = maxPeriodForDay(state, day);
+      for (let p = 1;p <= max; p++) {
+        if (isCommonFreeSlot(state, schedule, group, day, p, patternId)) {
+          slots.push(`${day}-${p}`);
+        }
+      }
+    });
+    return slots;
+  }
+  function evaluateMeetingGroups(state, schedule, patternId) {
+    return normalizeMeetingGroups(state).map((group) => {
+      const securedSlots = securedMeetingSlots(state, schedule, group, patternId);
+      const target = group.timesPerWeek;
+      return {
+        group,
+        securedSlots,
+        securedCount: securedSlots.length,
+        target,
+        met: securedSlots.length >= target,
+        shortfall: Math.max(0, target - securedSlots.length)
+      };
+    });
+  }
+  function meetingShortfall(state, schedule, patternId) {
+    return evaluateMeetingGroups(state, schedule, patternId).reduce((sum, e) => sum + e.shortfall, 0);
+  }
+  function meetingPenaltyForPlacement(state, schedule, lesson, day, period, patternId) {
+    const lessonTeachers = Array.isArray(lesson?.teacherIds) ? lesson.teacherIds : [];
+    if (lessonTeachers.length === 0)
+      return 0;
+    let penalty = 0;
+    normalizeMeetingGroups(state).forEach((group) => {
+      if (!group.teacherIds.some((tid) => lessonTeachers.includes(tid)))
+        return;
+      if (!isCommonFreeSlot(state, schedule, group, day, period, patternId))
+        return;
+      const secured = securedMeetingSlots(state, schedule, group, patternId).length;
+      penalty += secured <= group.timesPerWeek ? 20000 : 200;
+    });
+    return penalty;
   }
 
   // ../../ts-spaces/smart-timetable/server/src/engine/partial.ts
   function deepClone2(v) {
     return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
   }
-  function isPlainObject3(v) {
+  function isPlainObject6(v) {
     return !!v && typeof v === "object" && !Array.isArray(v);
   }
   function collectPlacedLessons(schedule) {
     const placed = new Map;
-    if (!isPlainObject3(schedule))
+    if (!isPlainObject6(schedule))
       return placed;
     for (const day of Object.keys(schedule)) {
       const dayObj = schedule[day];
-      if (!isPlainObject3(dayObj))
+      if (!isPlainObject6(dayObj))
         continue;
       const periods = Object.keys(dayObj).map((p) => parseInt(p, 10)).filter((p) => Number.isFinite(p)).sort((a, b) => a - b);
       for (const period of periods) {
@@ -520,7 +1062,7 @@
         if (!Array.isArray(cell))
           continue;
         for (const lesson of cell) {
-          if (isPlainObject3(lesson) && lesson.id !== undefined && !placed.has(lesson.id)) {
+          if (isPlainObject6(lesson) && lesson.id !== undefined && !placed.has(lesson.id)) {
             placed.set(lesson.id, { lesson, day, period });
           }
         }
@@ -587,7 +1129,7 @@
   }
   function findViolationLessonIds(state, schedule, patternId) {
     const violations = new Set;
-    if (!isPlainObject3(schedule))
+    if (!isPlainObject6(schedule))
       return violations;
     const { DAYS, PERIODS } = getDynamicDaysAndPeriods(state);
     const rules = state.advancedRules || {};
@@ -600,7 +1142,7 @@
         const unique = [];
         const seen = new Set;
         for (const lesson of cell) {
-          if (isPlainObject3(lesson) && !seen.has(lesson.id)) {
+          if (isPlainObject6(lesson) && !seen.has(lesson.id)) {
             seen.add(lesson.id);
             unique.push(lesson);
           }
@@ -619,11 +1161,13 @@
               byClass.set(cls, []);
             byClass.get(cls).push(lesson);
           }
-          if (isSpecialRoom(state, lesson.room)) {
-            if (!byRoom.has(lesson.room))
-              byRoom.set(lesson.room, []);
-            byRoom.get(lesson.room).push(lesson);
-          }
+          lessonRooms(lesson).forEach((room) => {
+            if (!isSpecialRoom(state, room))
+              return;
+            if (!byRoom.has(room))
+              byRoom.set(room, []);
+            byRoom.get(room).push(lesson);
+          });
         }
         byTeacher.forEach((ls) => {
           if (ls.length > 1)
@@ -662,8 +1206,10 @@
     for (const lesson of seedLessons) {
       (lesson.targets || []).forEach((c) => classes.add(c));
       (lesson.teacherIds || []).forEach((t) => teachers.add(t));
-      if (isSpecialRoom(state, lesson.room))
-        rooms.add(lesson.room);
+      lessonRooms(lesson).forEach((room) => {
+        if (isSpecialRoom(state, room))
+          rooms.add(room);
+      });
     }
     const movable = new Set;
     placed.forEach(({ lesson }, id) => {
@@ -671,7 +1217,7 @@
         return;
       if (movablePredicate && !movablePredicate(lesson))
         return;
-      const related = violationIds.has(id) || (lesson.targets || []).some((c) => classes.has(c)) || (lesson.teacherIds || []).some((t) => teachers.has(t)) || lesson.room && rooms.has(lesson.room);
+      const related = violationIds.has(id) || (lesson.targets || []).some((c) => classes.has(c)) || (lesson.teacherIds || []).some((t) => teachers.has(t)) || lessonRooms(lesson).some((room) => rooms.has(room));
       if (related)
         movable.add(id);
     });
@@ -703,6 +1249,8 @@
       return a.unassigned.length - b.unassigned.length;
     if (a.violationCount !== b.violationCount)
       return a.violationCount - b.violationCount;
+    if (a.meetingShortfall !== b.meetingShortfall)
+      return a.meetingShortfall - b.meetingShortfall;
     if (a.movedManualIds.length !== b.movedManualIds.length) {
       return a.movedManualIds.length - b.movedManualIds.length;
     }
@@ -713,6 +1261,8 @@
       return a.unassigned.length - b.unassigned.length;
     if (a.violationCount !== b.violationCount)
       return a.violationCount - b.violationCount;
+    if (a.meetingShortfall !== b.meetingShortfall)
+      return a.meetingShortfall - b.meetingShortfall;
     if (a.movedManualIds.length !== b.movedManualIds.length) {
       return a.movedManualIds.length - b.movedManualIds.length;
     }
@@ -731,7 +1281,7 @@
     basePlaced.forEach(({ day, period }, id) => origins.set(id, { day, period }));
     const schedule = deepClone2(baseSchedule) || {};
     DAYS.forEach((d) => {
-      if (!isPlainObject3(schedule[d]))
+      if (!isPlainObject6(schedule[d]))
         schedule[d] = {};
       PERIODS.forEach((p) => {
         if (!Array.isArray(schedule[d][p]))
@@ -740,7 +1290,7 @@
     });
     const poolById = new Map;
     (baseUnassigned || []).forEach((lesson) => {
-      if (isPlainObject3(lesson) && lesson.id !== undefined && !poolById.has(lesson.id)) {
+      if (isPlainObject6(lesson) && lesson.id !== undefined && !poolById.has(lesson.id)) {
         poolById.set(lesson.id, deepClone2(lesson));
       }
     });
@@ -769,6 +1319,7 @@
         schedule: deepClone2(sched),
         unassigned: deepClone2(unassigned),
         violationCount: violationIds.size,
+        meetingShortfall: meetingShortfall(state, sched, patternId),
         movedManualIds: movedManuallyAdjustedIds(baseSchedule, sched, unassigned),
         churnCount: churn,
         solved: unassigned.length === 0 && violationIds.size === 0
@@ -805,8 +1356,8 @@
             unique.push(ex);
           }
         }
-        let roomCount = 0;
-        const roomLessons = [];
+        const roomCounts = new Map;
+        const roomLessonsByRoom = new Map;
         for (const ex of unique) {
           if (ex.id === lesson.id)
             continue;
@@ -820,17 +1371,37 @@
               conflicts.push(ex);
             }
           }
-          if (isSpecialRoom(state, lesson.room) && ex.room === lesson.room) {
-            roomCount++;
-            roomLessons.push(ex);
-          }
+          lessonRooms(lesson).forEach((room) => {
+            if (!isSpecialRoom(state, room))
+              return;
+            const uses = lessonRooms(ex).filter((r) => r === room).length;
+            if (uses > 0) {
+              roomCounts.set(room, (roomCounts.get(room) || 0) + uses);
+              if (!roomLessonsByRoom.has(room))
+                roomLessonsByRoom.set(room, []);
+              roomLessonsByRoom.get(room).push(ex);
+            }
+          });
         }
-        if (isSpecialRoom(state, lesson.room) && roomCount >= roomCapacity(state, lesson.room)) {
-          const ejectable = roomLessons.filter((ex) => poolIds.has(ex.id) && !conflictIds.has(ex.id));
-          const need = roomCount - roomCapacity(state, lesson.room) + 1;
-          if (ejectable.length < need)
+        for (const room of [...new Set(lessonRooms(lesson))]) {
+          if (!isSpecialRoom(state, room))
+            continue;
+          const needFrames = lessonRooms(lesson).filter((r) => r === room).length;
+          const roomCount = roomCounts.get(room) || 0;
+          if (roomCount + needFrames <= roomCapacity(state, room))
+            continue;
+          const ejectable = (roomLessonsByRoom.get(room) || []).filter((ex) => poolIds.has(ex.id) && !conflictIds.has(ex.id));
+          let freed = 0;
+          const need = roomCount + needFrames - roomCapacity(state, room);
+          const chosen = ejectable.sort((a, b) => Number(!!a.manuallyAdjusted) - Number(!!b.manuallyAdjusted)).filter((ex) => {
+            if (freed >= need)
+              return false;
+            freed += lessonRooms(ex).filter((r) => r === room).length;
+            return true;
+          });
+          if (freed < need)
             return null;
-          ejectable.sort((a, b) => Number(!!a.manuallyAdjusted) - Number(!!b.manuallyAdjusted)).slice(0, need).forEach((ex) => {
+          chosen.forEach((ex) => {
             conflictIds.add(ex.id);
             conflicts.push(ex);
           });
@@ -858,6 +1429,7 @@
       }
       for (let i = 0;i < (lesson.length || 1); i++) {
         score += calcRulePenalty(lesson, day, period + i, schedule, state, rules, pLevels, PERIODS);
+        score += meetingPenaltyForPlacement(state, schedule, lesson, day, period + i, patternId);
       }
       return score + random() * (regenerate ? 3000 : 50);
     };
@@ -880,7 +1452,7 @@
     findViolationLessonIds(state, baseSchedule, patternId).forEach((id) => seedIds.add(id));
     const restoreOrder = [...pool].sort((a, b) => {
       const rank = (l) => l.manuallyAdjusted && origins.has(l.id) ? 0 : seedIds.has(l.id) ? 1 : 2;
-      return rank(a) - rank(b) || getLessonDifficulty(b, teacherObj, roomObj) - getLessonDifficulty(a, teacherObj, roomObj);
+      return rank(a) - rank(b) || compareLessonPlacementOrder(a, b, (l) => getLessonDifficulty(l, teacherObj, roomObj));
     });
     for (const lesson of restoreOrder) {
       if (regenerate)
@@ -900,7 +1472,7 @@
     let progressed = true;
     while (pool.length > 0 && progressed && Date.now() < deadline) {
       progressed = false;
-      const ordered = [...pool].sort((a, b) => getLessonDifficulty(b, teacherObj, roomObj) - getLessonDifficulty(a, teacherObj, roomObj) + (regenerate ? (random() - 0.5) * 120 : 0));
+      const ordered = [...pool].sort((a, b) => lessonPlacementPriority(a) - lessonPlacementPriority(b) || getLessonDifficulty(b, teacherObj, roomObj) - getLessonDifficulty(a, teacherObj, roomObj) + (regenerate ? (random() - 0.5) * 120 : 0));
       for (const lesson of ordered) {
         let bestSlot = null;
         for (const day of DAYS) {
@@ -929,7 +1501,7 @@
     const maxIterations = 300 + poolIds.size * 60;
     while (pool.length > 0 && iterations < maxIterations && Date.now() < deadline) {
       iterations++;
-      pool.sort((a, b) => getLessonDifficulty(b, teacherObj, roomObj) + (penaltyMap[b.id] || 0) - (getLessonDifficulty(a, teacherObj, roomObj) + (penaltyMap[a.id] || 0)));
+      pool.sort((a, b) => lessonPlacementPriority(a) - lessonPlacementPriority(b) || getLessonDifficulty(b, teacherObj, roomObj) + (penaltyMap[b.id] || 0) - (getLessonDifficulty(a, teacherObj, roomObj) + (penaltyMap[a.id] || 0)));
       const target = pool.shift();
       penaltyMap[target.id] = (penaltyMap[target.id] || 0) + 50;
       let bestMove = null;
@@ -1032,6 +1604,7 @@
       schedule,
       unassigned,
       violationCount: violationIds.size,
+      meetingShortfall: meetingShortfall(state, schedule, patternId),
       movedManualIds: [],
       churnCount: 0,
       solved: unassigned.length === 0 && violationIds.size === 0
@@ -1079,43 +1652,28 @@
     return finish(original, 1);
   }
 
-  // ../../ts-spaces/smart-timetable/server/src/engine/defaults.ts
-  function weeklyHoursFromAnnual(annualHours, grade) {
-    const annual = Number(annualHours) || 0;
-    if (annual <= 0)
-      return 0;
-    const weeks = grade === 1 ? 34 : 35;
-    return Math.round(annual / weeks);
-  }
-  var SPECIALIST_PRESET_MARKER = "specialist-preset";
-  function effectiveTeacherId(override, homeroomId) {
-    if (override?.teacherId)
-      return String(override.teacherId);
-    if (override?.assignedVia === SPECIALIST_PRESET_MARKER)
-      return "";
-    return homeroomId ? String(homeroomId) : "";
-  }
-
   // ../../ts-spaces/smart-timetable/server/src/engine/subjectHours.ts
-  function standardWeeksForGrade(grade) {
+  function standardWeeksForGrade(grade, schoolLevel) {
+    if (normalizeSchoolLevel(schoolLevel) === "juniorHigh")
+      return 35;
     return grade === 1 ? 34 : 35;
   }
-  function num(v) {
+  function num2(v) {
     const n = Number(v);
     return Number.isFinite(n) ? n : 0;
   }
-  function subjectAnnualBasis(subject, grade) {
-    const weeks = standardWeeksForGrade(grade);
-    const weeklyStd = Math.max(0, Math.floor(num(subject?.stdHours?.[grade])));
+  function subjectAnnualBasis(subject, grade, schoolLevel) {
+    const weeks = standardWeeksForGrade(grade, schoolLevel);
+    const weeklyStd = Math.max(0, Math.floor(num2(subject?.stdHours?.[grade])));
     const rawAnnual = subject?.annualHours?.[grade];
-    const annualStandard = rawAnnual === undefined || rawAnnual === null || !Number.isFinite(Number(rawAnnual)) ? null : Math.max(0, num(rawAnnual));
-    const edited = annualStandard !== null && weeklyStd !== weeklyHoursFromAnnual(annualStandard, grade);
+    const annualStandard = rawAnnual === undefined || rawAnnual === null || !Number.isFinite(Number(rawAnnual)) ? null : Math.max(0, num2(rawAnnual));
+    const edited = annualStandard !== null && weeklyStd !== weeklyHoursFromAnnual(annualStandard, grade, schoolLevel);
     const effectiveAnnual = annualStandard !== null && !edited ? annualStandard : weeklyStd * weeks;
     return { annualStandard, effectiveAnnual, weeklyStd, edited };
   }
-  function patternRatios(weekPatternsInput, grade) {
+  function patternRatios(weekPatternsInput, grade, schoolLevel) {
     const config = normalizeWeekPatterns(weekPatternsInput);
-    const weeks = standardWeeksForGrade(grade);
+    const weeks = standardWeeksForGrade(grade, schoolLevel);
     const counts = new Map;
     config.rotation.forEach((id) => counts.set(id, (counts.get(id) || 0) + 1));
     return config.patterns.map((p) => {
@@ -1144,12 +1702,12 @@
       return { hours, cost: Math.abs(achieved - basis.effectiveAnnual) };
     });
   }
-  function deriveGradeSubjectHours(subjects, grade, weekPatternsInput) {
+  function deriveGradeSubjectHours(subjects, grade, weekPatternsInput, schoolLevel) {
     const config = normalizeWeekPatterns(weekPatternsInput);
-    const weeks = standardWeeksForGrade(grade);
-    const patterns = patternRatios(config, grade);
+    const weeks = standardWeeksForGrade(grade, schoolLevel);
+    const patterns = patternRatios(config, grade, schoolLevel);
     const list = Array.isArray(subjects) ? subjects : [];
-    const bases = list.map((s) => subjectAnnualBasis(s, grade));
+    const bases = list.map((s) => subjectAnnualBasis(s, grade, schoolLevel));
     const averageWeeklyTotal = bases.reduce((sum, b) => sum + b.effectiveAnnual, 0) / weeks;
     const targetWeeklyTotal = Math.round(averageWeeklyTotal);
     let chosen;
@@ -1239,7 +1797,7 @@
 
   // ../../ts-spaces/smart-timetable/server/src/engine/safeguards.ts
   var PRINT_EXCEL_NOTICE = "※このExcelは表示・印刷専用です。アプリ再読込には引き継ぎファイルが必要です。";
-  function num2(v) {
+  function num3(v) {
     const n = parseInt(v, 10);
     return Number.isFinite(n) ? n : 0;
   }
@@ -1247,8 +1805,8 @@
     const grades = state?.grades;
     if (grades && typeof grades === "object" && Object.keys(grades).length > 0) {
       const classes = [];
-      Object.keys(grades).sort((a, b) => num2(a) - num2(b)).forEach((g) => {
-        for (let c = 1;c <= num2(grades[g]); c++)
+      Object.keys(grades).sort((a, b) => num3(a) - num3(b)).forEach((g) => {
+        for (let c = 1;c <= num3(grades[g]); c++)
           classes.push(`${g}-${c}`);
       });
       return classes;
@@ -1257,7 +1815,7 @@
   }
 
   // ../../ts-spaces/smart-timetable/server/src/engine/patternGrid.ts
-  function isPlainObject4(v) {
+  function isPlainObject7(v) {
     return !!v && typeof v === "object" && !Array.isArray(v);
   }
   function deepClone3(v) {
@@ -1274,18 +1832,18 @@
     return grid;
   }
   function ensureCell(grid, day, period) {
-    if (!isPlainObject4(grid[day]))
+    if (!isPlainObject7(grid[day]))
       grid[day] = {};
     if (!Array.isArray(grid[day][period]))
       grid[day][period] = [];
     return grid[day][period];
   }
   function eachCell(grid, fn) {
-    if (!isPlainObject4(grid))
+    if (!isPlainObject7(grid))
       return;
     for (const day of Object.keys(grid)) {
       const dayObj = grid[day];
-      if (!isPlainObject4(dayObj))
+      if (!isPlainObject7(dayObj))
         continue;
       for (const periodKey of Object.keys(dayObj)) {
         const cell = dayObj[periodKey];
@@ -1295,7 +1853,7 @@
     }
   }
   function isPatternScheduleMap(schedule, config) {
-    if (!isPlainObject4(schedule))
+    if (!isPlainObject7(schedule))
       return false;
     const keys = Object.keys(schedule);
     if (keys.some((k) => DAY_ORDER2.includes(k)))
@@ -1312,7 +1870,7 @@
     if (isPatternScheduleMap(schedule, config)) {
       for (const p of config.patterns) {
         const grid = schedule[p.id];
-        if (isPlainObject4(grid))
+        if (isPlainObject7(grid))
           schedules[p.id] = deepClone3(grid);
       }
       const source = config.patterns.map((p) => schedules[p.id]).find((g) => Object.keys(g || {}).length > 0);
@@ -1329,17 +1887,17 @@
         if (!hasLessons && source && source !== grid) {
           eachCell(source, (day, period, cell) => {
             cell.forEach((lesson) => {
-              if (isPlainObject4(lesson) && lesson.scope !== "pattern") {
+              if (isPlainObject7(lesson) && lesson.scope !== "pattern") {
                 place(grid, day, period, lesson);
               }
             });
           });
         }
       }
-    } else if (isPlainObject4(schedule)) {
+    } else if (isPlainObject7(schedule)) {
       eachCell(schedule, (day, period, cell) => {
         cell.forEach((lesson) => {
-          if (!isPlainObject4(lesson))
+          if (!isPlainObject7(lesson))
             return;
           if (lesson.scope === "pattern" && lesson.patternId && schedules[lesson.patternId]) {
             place(schedules[lesson.patternId], day, period, lesson);
@@ -1420,45 +1978,13 @@
     const extraRoomsByClass = new Map;
     if (state.specialBlocks) {
       state.specialBlocks.forEach((b) => {
-        const targets = (b.targets || []).filter((cls) => activeClasses.has(cls));
-        if (targets.length === 0)
-          return;
-        const tMap = {};
-        (b.teachers || []).forEach((t) => tMap[t.id] = parseInt(t.hours) || 0);
-        const fTimes = (b.fixedTimes || []).slice();
-        for (let i = 0;i < b.hours; i++) {
-          const tIds = [];
-          (b.teachers || []).forEach((t) => {
-            if (tMap[t.id] > 0) {
-              tIds.push(t.id);
-              tMap[t.id]--;
-            }
-          });
-          const fTime = fTimes.length > 0 ? fTimes.shift() : null;
-          common.push({
-            id: `sp_${b.id}_${i}`,
-            subjectId: b.subjectId,
-            subject: state.subjects.find((s) => s.id === b.subjectId)?.name || "特殊",
-            targets,
-            teacherIds: tIds,
-            teacherName: tIds.map((id) => teacherMap[id] || "").join(","),
-            room: b.room || "通常教室",
-            isSpecialist: true,
-            length: 1,
-            totalHours: b.hours,
-            type: "special",
-            limitOnePerDay: b.limitOnePerDay === true,
-            isFixed: !!fTime,
-            fixedTime: fTime,
-            scope: "common"
-          });
-        }
+        common.push(...buildSpecialBlockLessons(state, b, { activeClasses, scope: "common" }));
       });
     }
     const derivedByGrade = new Map;
     const derivedFor = (grade) => {
       if (!derivedByGrade.has(grade)) {
-        derivedByGrade.set(grade, deriveGradeSubjectHours(state.subjects || [], grade, config));
+        derivedByGrade.set(grade, deriveGradeSubjectHours(state.subjects || [], grade, config, state.schoolLevel));
       }
       return derivedByGrade.get(grade);
     };
@@ -1472,7 +1998,7 @@
           return;
         let specialHrs = 0;
         (state.specialBlocks || []).forEach((b) => {
-          if (b.subjectId === sub.id && (b.targets || []).includes(cls)) {
+          if (b.subjectId === sub.id && resolveSpecialBlockTargets(state, b, activeClasses).includes(cls)) {
             specialHrs += parseInt(b.hours) || 0;
           }
         });
@@ -1481,10 +2007,10 @@
         if (maxCount === 0)
           return;
         const ovr = data.overrides?.[sub.id] || {};
-        const room = ovr.room || sub.defaultRoom || "通常教室";
+        const room = ovr.room || sub.gradeRooms?.[grade] || sub.defaultRoom || "通常教室";
         let allocations = (ovr.allocations || []).map((a) => ({ teacherId: a.teacherId, hours: parseInt(a.hours) || 0 })).filter((a) => a.teacherId && a.hours > 0);
         if (allocations.length === 0) {
-          const tid = effectiveTeacherId(ovr, data.homeroom);
+          const tid = effectiveTeacherId(ovr, data.homeroom, { schoolLevel: state.schoolLevel, subjectName: sub.name });
           if (!tid)
             return;
           allocations = [{ teacherId: tid, hours: maxCount }];
@@ -1569,7 +2095,7 @@
   function collapsedNgState(state) {
     const clone = deepClone3(state);
     const collapse = (ngTimes) => {
-      if (!isPlainObject4(ngTimes))
+      if (!isPlainObject7(ngTimes))
         return ngTimes;
       const out = {};
       Object.keys(ngTimes).forEach((key) => {
@@ -1621,12 +2147,14 @@
           return "教員の重複";
         }
       }
-      if (lesson.room && roomObj[lesson.room]) {
-        const cap = parseInt(roomObj[lesson.room].capacity) || 1;
-        const count = unique.filter((l) => l.room === lesson.room).length;
-        if (count >= cap)
-          return `教室(${lesson.room})定員`;
-        if (isNgAt(roomObj[lesson.room].ngTimes, `${day}-${p}`, ngPattern)) {
+      for (const room of [...new Set(lessonRooms(lesson))]) {
+        if (!roomObj[room])
+          continue;
+        const cap = parseInt(roomObj[room].capacity) || 1;
+        const need = lessonRooms(lesson).filter((r) => r === room).length;
+        if (countRoomUse(unique, room) + need > cap)
+          return `教室(${room})定員`;
+        if (isNgAt(roomObj[room].ngTimes, `${day}-${p}`, ngPattern)) {
           return "教室NG枠";
         }
       }
@@ -1922,7 +2450,7 @@
       }
       const ordered = remaining.map((lesson) => ({ lesson, jitter: random() })).sort((a, b) => {
         const score = (l) => (l.room && l.room !== "通常教室" ? 2 : 0) + (l.isSpecialist ? 1 : 0);
-        return score(b.lesson) - score(a.lesson) || a.jitter - b.jitter;
+        return lessonPlacementPriority(a.lesson) - lessonPlacementPriority(b.lesson) || score(b.lesson) - score(a.lesson) || a.jitter - b.jitter;
       }).map((x) => x.lesson);
       let bestAssignment = [];
       const current = [];
@@ -2115,12 +2643,24 @@
       });
     }
     if (weekConfig.mode === "multi" && mode === "full") {
-      return generatePatternSchedule(state, currentSchedule, currentUnassigned, {
-        mode: "full",
-        timeLimitMs: options.timeLimitMs,
-        random: options.random,
-        activePatternId: options.activePatternId
-      });
+      let best = null;
+      for (let attempt = 0;attempt < 10; attempt++) {
+        const remaining = TIME_LIMIT - (Date.now() - startTime);
+        if (attempt > 0 && remaining <= 0)
+          break;
+        const result = generatePatternSchedule(state, currentSchedule, currentUnassigned, {
+          mode: "full",
+          timeLimitMs: Math.max(remaining, 0),
+          random: options.random,
+          activePatternId: options.activePatternId
+        });
+        if (!best || (result.unassigned?.length || 0) < (best.unassigned?.length || 0)) {
+          best = result;
+        }
+        if (best.isComplete || best.fatalError)
+          break;
+      }
+      return best;
     }
     const { DAYS, PERIODS } = getDynamicDaysAndPeriods(state);
     const patternId = currentPatternId(state);
@@ -2145,38 +2685,7 @@
       const activeClasses = new Set(activeClassList(state));
       if (state.specialBlocks) {
         state.specialBlocks.forEach((b) => {
-          const targets = (b.targets || []).filter((cls) => activeClasses.has(cls));
-          if (targets.length === 0)
-            return;
-          let tMap = {};
-          (b.teachers || []).forEach((t) => tMap[t.id] = parseInt(t.hours) || 0);
-          let fTimes = (b.fixedTimes || []).slice();
-          for (let i = 0;i < b.hours; i++) {
-            let tIds = [];
-            (b.teachers || []).forEach((t) => {
-              if (tMap[t.id] > 0) {
-                tIds.push(t.id);
-                tMap[t.id]--;
-              }
-            });
-            let fTime = fTimes.length > 0 ? fTimes.shift() : null;
-            lessons.push({
-              id: `sp_${b.id}_${i}`,
-              subjectId: b.subjectId,
-              subject: state.subjects.find((s) => s.id === b.subjectId)?.name || "特殊",
-              targets,
-              teacherIds: tIds,
-              teacherName: tIds.map((id) => teacherMap[id] || "").join(","),
-              room: b.room || "通常教室",
-              isSpecialist: true,
-              length: 1,
-              totalHours: b.hours,
-              type: "special",
-              limitOnePerDay: b.limitOnePerDay === true,
-              isFixed: !!fTime,
-              fixedTime: fTime
-            });
-          }
+          lessons.push(...buildSpecialBlockLessons(state, b, { activeClasses }));
         });
       }
       if (state.classAssignments) {
@@ -2189,14 +2698,14 @@
             let specialHrs = 0;
             if (state.specialBlocks) {
               state.specialBlocks.forEach((b) => {
-                if (b.subjectId === sub.id && (b.targets || []).includes(cls))
+                if (b.subjectId === sub.id && resolveSpecialBlockTargets(state, b, activeClasses).includes(cls))
                   specialHrs += parseInt(b.hours) || 0;
               });
             }
             let remainingHrs = stdHrs - specialHrs;
             if (remainingHrs <= 0)
               return;
-            const ovr = data.overrides?.[sub.id] || {}, rName = ovr.room || sub.defaultRoom || "通常教室";
+            const ovr = data.overrides?.[sub.id] || {}, rName = ovr.room || sub.gradeRooms?.[grade] || sub.defaultRoom || "通常教室";
             const isCont = rules.continuousClasses?.some((rc) => rc.subject === sub.name && matchRuleTarget(rc, { targets: [cls] }));
             let fTimes = (ovr.fixedTimes || []).slice();
             let lessonCounter = 0;
@@ -2230,7 +2739,7 @@
             if (ovr.allocations?.length > 0)
               ovr.allocations.forEach((a) => proc(a.teacherId, parseInt(a.hours) || 0));
             else
-              proc(effectiveTeacherId(ovr, data.homeroom), remainingHrs);
+              proc(effectiveTeacherId(ovr, data.homeroom, { schoolLevel: state.schoolLevel, subjectName: sub.name }), remainingHrs);
           });
         });
       }
@@ -2281,13 +2790,16 @@
         } else if (fl.teacherIds.some((tid) => isNgAt(teacherObj[tid]?.ngTimes, `${fd}-${fp}`, currentPatternId(state)))) {
           physicalOk = false;
           reason = "教員NG枠";
-        } else if (fl.room && roomObj[fl.room]) {
-          const cap = roomObj[fl.room].capacity || 1;
-          const count = schedule[fd] && schedule[fd][fp] ? schedule[fd][fp].filter((l) => l.room === fl.room).length : 0;
-          if (count >= cap) {
-            physicalOk = false;
-            reason = `教室(${fl.room})定員`;
-          }
+        } else if (lessonRooms(fl).some((room) => {
+          if (!roomObj[room])
+            return false;
+          const cap = roomObj[room].capacity || 1;
+          const need = lessonRooms(fl).filter((r) => r === room).length;
+          return countRoomUse(schedule[fd]?.[fp] || [], room) + need > cap;
+        })) {
+          const room = lessonRooms(fl).find((r) => roomObj[r]);
+          physicalOk = false;
+          reason = `教室(${room})定員`;
         }
         if (!physicalOk) {
           hasFatalError = true;
@@ -2317,13 +2829,16 @@
           } else if ((schedule[pd]?.[cp] || []).some((l) => l.targets.some((cls) => pl.targets.includes(cls)) || l.teacherIds.some((tid) => pl.teacherIds.includes(tid)))) {
             physicalOk = false;
             reason = "固定枠・他のピン留めとの衝突";
-          } else if (pl.room && roomObj[pl.room]) {
-            const cap = roomObj[pl.room].capacity || 1;
-            const count = (schedule[pd]?.[cp] || []).filter((l) => l.room === pl.room).length;
-            if (count >= cap) {
-              physicalOk = false;
-              reason = `教室(${pl.room})定員`;
-            }
+          } else if (lessonRooms(pl).some((room) => {
+            if (!roomObj[room])
+              return false;
+            const cap = roomObj[room].capacity || 1;
+            const need = lessonRooms(pl).filter((r) => r === room).length;
+            return countRoomUse(schedule[pd]?.[cp] || [], room) + need > cap;
+          })) {
+            const room = lessonRooms(pl).find((r) => roomObj[r]);
+            physicalOk = false;
+            reason = `教室(${room})定員`;
           }
         }
         if (!physicalOk) {
@@ -2371,11 +2886,14 @@
         });
       }
     }
-    freeLessons.sort((a, b) => getLessonDifficulty(b, teacherObj, roomObj) - getLessonDifficulty(a, teacherObj, roomObj));
+    freeLessons.sort((a, b) => compareLessonPlacementOrder(a, b, (l) => getLessonDifficulty(l, teacherObj, roomObj)));
+    const hasMeetingGroups = normalizeMeetingGroups(state).some((g) => g.teacherIds.length >= 2);
+    const hasSoftTeacherRules = (parseInt(rules.minDailyFreePeriods) || 0) > 0 || (parseInt(rules.maxConsecutiveTeacherPeriods) || 0) > 0 && pLevels.maxConsecutiveTeacherPeriods === "low";
     for (let lesson of freeLessons) {
       let placed = false, candidates = [];
       DAYS.forEach((d) => PERIODS.forEach((p) => candidates.push({ d, p })));
       candidates.sort(() => Math.random() - 0.5);
+      const feasible = [];
       for (let { d, p } of candidates) {
         if (p + (lesson.length || 1) - 1 > Math.max(...PERIODS))
           continue;
@@ -2390,13 +2908,15 @@
             can = false;
             break;
           }
-          if (lesson.room && roomObj[lesson.room]) {
-            const cap = roomObj[lesson.room].capacity || 1;
-            const currentCount = (schedule[d][p + i] || []).filter((l) => l.room === lesson.room).length;
-            if (currentCount >= cap) {
-              can = false;
-              break;
-            }
+          if (lessonRooms(lesson).some((room) => {
+            if (!roomObj[room])
+              return false;
+            const cap = roomObj[room].capacity || 1;
+            const need = lessonRooms(lesson).filter((r) => r === room).length;
+            return countRoomUse(schedule[d][p + i] || [], room) + need > cap;
+          })) {
+            can = false;
+            break;
           }
         }
         if (can) {
@@ -2405,6 +2925,19 @@
             can = false;
         }
         if (can) {
+          if (hasMeetingGroups || hasSoftTeacherRules) {
+            let penalty = 0;
+            if (hasMeetingGroups) {
+              for (let i = 0;i < (lesson.length || 1); i++) {
+                penalty += meetingPenaltyForPlacement(state, schedule, lesson, d, p + i, patternId);
+              }
+            }
+            if (hasSoftTeacherRules) {
+              penalty += calcRulePenalty(lesson, d, p, schedule, state, rules, pLevels, PERIODS);
+            }
+            feasible.push({ d, p, penalty });
+            continue;
+          }
           for (let i = 0;i < (lesson.length || 1); i++) {
             if (!schedule[d][p + i])
               schedule[d][p + i] = [];
@@ -2413,6 +2946,16 @@
           placed = true;
           break;
         }
+      }
+      if (!placed && feasible.length > 0) {
+        feasible.sort((a, b) => a.penalty - b.penalty);
+        const chosen = feasible[0];
+        for (let i = 0;i < (lesson.length || 1); i++) {
+          if (!schedule[chosen.d][chosen.p + i])
+            schedule[chosen.d][chosen.p + i] = [];
+          schedule[chosen.d][chosen.p + i].push(lesson);
+        }
+        placed = true;
       }
       if (!placed)
         unassigned.push(lesson);
@@ -2446,7 +2989,7 @@
       } else if (stuckCounter > 250) {
         break;
       }
-      unassigned.sort((a, b) => getLessonDifficulty(b, teacherObj, roomObj) + (penaltyMap[b.id] || 0) - (getLessonDifficulty(a, teacherObj, roomObj) + (penaltyMap[a.id] || 0)));
+      unassigned.sort((a, b) => lessonPlacementPriority(a) - lessonPlacementPriority(b) || getLessonDifficulty(b, teacherObj, roomObj) + (penaltyMap[b.id] || 0) - (getLessonDifficulty(a, teacherObj, roomObj) + (penaltyMap[a.id] || 0)));
       const target = unassigned.shift(), len = target.length || 1;
       penaltyMap[target.id] = (penaltyMap[target.id] || 0) + 50;
       let bestMoves = [];
@@ -2468,7 +3011,7 @@
               break;
             }
             (schedule[d]?.[currP] || []).forEach((ex) => {
-              if (target.teacherIds.some((tid) => ex.teacherIds.includes(tid)) || target.targets.some((tgt) => ex.targets.includes(tgt)) || target.room && roomObj[target.room] && target.room === ex.room) {
+              if (target.teacherIds.some((tid) => ex.teacherIds.includes(tid)) || target.targets.some((tgt) => ex.targets.includes(tgt)) || lessonRooms(target).some((room) => roomObj[room] && lessonRooms(ex).includes(room))) {
                 if (ex.isFixed || ex.isLocked)
                   canPlaceBase = false;
                 else if (!conflicts.some((c) => c.id === ex.id))
@@ -2482,6 +3025,8 @@
         let penalty = 0;
         for (let i = 0;i < len; i++)
           penalty += calcRulePenalty(target, d, p + i, schedule, state, rules, pLevels, PERIODS);
+        for (let i = 0;i < len; i++)
+          penalty += meetingPenaltyForPlacement(state, schedule, target, d, p + i, patternId);
         bestMoves.push({ d, p, conflicts, score: conflicts.length * 20000 + penalty + Math.random() * 50 });
       }
       if (bestMoves.length === 0) {
@@ -2509,6 +3054,15 @@
   }
 
   // ../../ts-spaces/smart-timetable/server/src/engine/io.ts
+  function specialMark(l) {
+    if (l.intentTag === "whole-grade")
+      return `
+学年一斉`;
+    if (l.intentTag === "expansion")
+      return `
+少人数展開`;
+    return "";
+  }
   function newSheet(name) {
     return {
       name,
@@ -2705,7 +3259,7 @@
             else if (type === "teacher")
               targetLessons = schedule[d][p].filter((l) => l.teacherIds && l.teacherIds.includes(item.id));
             else if (type === "room")
-              targetLessons = schedule[d][p].filter((l) => l.room === item.id);
+              targetLessons = schedule[d][p].filter((l) => lessonRooms(l).includes(item.id));
             if (targetLessons.length > 0) {
               let l = targetLessons[0];
               if (targetLessons.length > 1) {
@@ -2717,14 +3271,14 @@
                 if (type === "room")
                   subT = (l.targets ? l.targets.join(",") : "") + " " + (l.teacherName || "");
                 cellText = `${l.subject}
-${subT}`;
+${subT}` + specialMark(l);
                 cellColor = getSubjectColor(l.subject, data);
               }
             }
           }
           rowData.push(cellText);
           rowColors.push(cellColor);
-          rowMarks.push(!!options?.markPatternCells && !!schedule[d] && !!schedule[d][p] && schedule[d][p].some((l) => l.scope === "pattern" && (type === "class" ? l.targets && l.targets.includes(item.id) : type === "teacher" ? l.teacherIds && l.teacherIds.includes(item.id) : l.room === item.id)));
+          rowMarks.push(!!options?.markPatternCells && !!schedule[d] && !!schedule[d][p] && schedule[d][p].some((l) => l.scope === "pattern" && (type === "class" ? l.targets && l.targets.includes(item.id) : type === "teacher" ? l.teacherIds && l.teacherIds.includes(item.id) : lessonRooms(l).includes(item.id))));
         });
       });
       gridValues.push(rowData);
@@ -2843,9 +3397,9 @@ ${subT}`;
                   cellText = "重複";
                   cellColor = "#ffcdd2";
                 } else {
-                  cellText = type === "class" ? `${l.subject}
+                  cellText = (type === "class" ? `${l.subject}
 (${l.teacherName || ""})` : `${l.subject}
-(${l.targets ? l.targets.join(",") : ""})`;
+(${l.targets ? l.targets.join(",") : ""})`) + specialMark(l);
                   cellColor = getSubjectColor(l.subject, data);
                 }
               }
@@ -3049,23 +3603,7 @@ ${subT}`;
     const activeClasses = new Set(activeClassList(state));
     if (state.specialBlocks) {
       state.specialBlocks.forEach((b) => {
-        const targets = (b.targets || []).filter((cls) => activeClasses.has(cls));
-        if (targets.length === 0)
-          return;
-        let tMap = {};
-        (b.teachers || []).forEach((t) => tMap[t.id] = parseInt(t.hours) || 0);
-        let fTimes = (b.fixedTimes || []).slice();
-        for (let i = 0;i < b.hours; i++) {
-          let tIds = [];
-          (b.teachers || []).forEach((t) => {
-            if (tMap[t.id] > 0) {
-              tIds.push(t.id);
-              tMap[t.id]--;
-            }
-          });
-          let fTime = fTimes.length > 0 ? fTimes.shift() : null;
-          lessons.push({ id: `sp_${b.id}_${i}`, subjectId: b.subjectId, subject: state.subjects.find((s) => s.id === b.subjectId)?.name || "特殊", targets, teacherIds: tIds, teacherName: tIds.map((id) => teacherMap[id] || "").join(","), room: b.room || "通常教室", isSpecialist: true, length: 1, totalHours: b.hours, type: "special", limitOnePerDay: b.limitOnePerDay === true, isFixed: !!fTime, fixedTime: fTime });
-        }
+        lessons.push(...buildSpecialBlockLessons(state, b, { activeClasses }));
       });
     }
     if (state.classAssignments) {
@@ -3078,14 +3616,14 @@ ${subT}`;
           let specialHrs = 0;
           if (state.specialBlocks) {
             state.specialBlocks.forEach((b) => {
-              if (b.subjectId === sub.id && (b.targets || []).includes(cls))
+              if (b.subjectId === sub.id && resolveSpecialBlockTargets(state, b, activeClasses).includes(cls))
                 specialHrs += parseInt(b.hours) || 0;
             });
           }
           let remainingHrs = stdHrs - specialHrs;
           if (remainingHrs <= 0)
             return;
-          const ovr = data.overrides?.[sub.id] || {}, rName = ovr.room || sub.defaultRoom || "通常教室";
+          const ovr = data.overrides?.[sub.id] || {}, rName = ovr.room || sub.gradeRooms?.[grade] || sub.defaultRoom || "通常教室";
           const isCont = rules.continuousClasses?.some((rc) => rc.subject === sub.name && matchRuleTarget(rc, { targets: [cls] }));
           let fTimes = (ovr.fixedTimes || []).slice();
           let lessonCounter = 0;
@@ -3119,7 +3657,7 @@ ${subT}`;
           if (ovr.allocations?.length > 0)
             ovr.allocations.forEach((a) => proc(a.teacherId, parseInt(a.hours) || 0));
           else
-            proc(effectiveTeacherId(ovr, data.homeroom), remainingHrs);
+            proc(effectiveTeacherId(ovr, data.homeroom, { schoolLevel: state?.schoolLevel, subjectName: sub.name }), remainingHrs);
         });
       });
     }
@@ -3293,20 +3831,20 @@ ${subT}`;
   var HOKYO_LINK_FORMAT = "smart-timetable-hokyo-link";
   var HOKYO_LINK_VERSION = 2;
   var DAYS = ["月", "火", "水", "木", "金"];
-  function isPlainObject5(v) {
+  function isPlainObject8(v) {
     return !!v && typeof v === "object" && !Array.isArray(v);
   }
   function scheduleForPattern(state, patternId, patternIds) {
-    if (isPlainObject5(state.patternSchedules) && isPlainObject5(state.patternSchedules[patternId])) {
+    if (isPlainObject8(state.patternSchedules) && isPlainObject8(state.patternSchedules[patternId])) {
       return state.patternSchedules[patternId];
     }
     const generated = state.generatedSchedule;
-    if (!isPlainObject5(generated))
+    if (!isPlainObject8(generated))
       return null;
     const keys = Object.keys(generated);
     const isPatternMap = !keys.some((k) => DAYS.includes(k)) && keys.some((k) => patternIds.includes(k));
     if (isPatternMap) {
-      return isPlainObject5(generated[patternId]) ? generated[patternId] : null;
+      return isPlainObject8(generated[patternId]) ? generated[patternId] : null;
     }
     const activeId = typeof state.activePatternId === "string" && patternIds.includes(state.activePatternId) ? state.activePatternId : patternIds[0];
     return patternId === activeId ? generated : null;
@@ -3315,7 +3853,7 @@ ${subT}`;
     let m = 6;
     if (state.periods) {
       Object.values(state.periods).forEach((dObj) => {
-        if (isPlainObject5(dObj)) {
+        if (isPlainObject8(dObj)) {
           Object.values(dObj).forEach((v) => {
             if (parseInt(v) > m)
               m = parseInt(v);
@@ -3349,12 +3887,22 @@ ${subT}`;
               return;
             baseTimetable[cls][d][pKey] = l.subject || "";
             const names = (l.teacherIds || []).map((id) => teacherNameById[id]).filter(Boolean);
-            timetableDetails[cls][d][pKey] = {
+            const detail = {
               subject: l.subject || "",
               teachers: names.length ? names : l.teacherName ? l.teacherName.split(",").filter(Boolean) : [],
               room: l.room || "通常教室",
               scope: l.scope === "pattern" ? "pattern" : "common"
             };
+            if (l.intentTag === "expansion" || Array.isArray(l.groups)) {
+              detail.intentTag = "expansion";
+              detail.rooms = lessonRooms(l);
+              detail.groups = (Array.isArray(l.groups) ? l.groups : []).map((g) => ({
+                teacher: teacherNameById[g.teacherId] || g.teacherName || "",
+                room: g.room || "通常教室",
+                ...g.label ? { label: g.label } : {}
+              }));
+            }
+            timetableDetails[cls][d][pKey] = detail;
           });
         });
       });
@@ -3400,16 +3948,50 @@ ${subT}`;
           return;
         const teachers = [];
         let specialHours = 0;
+        const specialBlockInfos = [];
         (state.specialBlocks || []).forEach((b) => {
-          if (b.subjectId !== sub.id || !(b.targets || []).includes(cls))
+          if (b.subjectId !== sub.id || !resolveSpecialBlockTargets(state, b, classes).includes(cls))
             return;
           const h = parseInt(b.hours) || 0;
           specialHours += h;
-          (b.teachers || []).forEach((bt) => {
-            const name = teacherNameById[bt.id];
+          if (isWholeGradeBlock(b)) {
+            specialBlockInfos.push({
+              type: "whole-grade",
+              intentTag: "whole-grade",
+              grade: parseInt(b.grade) || null,
+              teacherMode: isClassTeacherMode(b) ? "class" : "grade"
+            });
+          }
+          if (isExpansionBlock(b)) {
+            specialBlockInfos.push({
+              type: "expansion",
+              intentTag: "expansion",
+              grade: parseInt(b.grade) || parseInt(grade) || null,
+              targets: resolveSpecialBlockTargets(state, b, classes),
+              groups: normalizeExpansionGroups(b).map((g) => ({
+                teacher: teacherNameById[g.teacherId] || "",
+                room: g.room || "通常教室",
+                ...g.label ? { label: g.label } : {}
+              }))
+            });
+          }
+          if (isClassTeacherMode(b)) {
+            const name = teacherNameById[resolveClassTeacherId(state, b, cls)];
             if (name)
-              teachers.push({ name, hours: parseInt(bt.hours) || h, via: "special" });
-          });
+              teachers.push({ name, hours: h, via: "special" });
+          } else if (isExpansionBlock(b)) {
+            normalizeExpansionGroups(b).forEach((g) => {
+              const name = teacherNameById[g.teacherId];
+              if (name)
+                teachers.push({ name, hours: h, via: "special" });
+            });
+          } else {
+            (b.teachers || []).forEach((bt) => {
+              const name = teacherNameById[bt.id];
+              if (name)
+                teachers.push({ name, hours: parseInt(bt.hours) || h, via: "special" });
+            });
+          }
         });
         const remaining = stdHours - specialHours;
         if (remaining > 0) {
@@ -3421,14 +4003,14 @@ ${subT}`;
                 teachers.push({ name, hours: parseInt(a.hours) || 0, via: "allocation" });
             });
           } else {
-            const tid = effectiveTeacherId(ovr, cData.homeroom);
+            const tid = effectiveTeacherId(ovr, cData.homeroom, { schoolLevel: state?.schoolLevel, subjectName: sub.name });
             const name = tid ? teacherNameById[tid] : "";
             if (name)
               teachers.push({ name, hours: remaining, via: ovr.teacherId ? "override" : "homeroom" });
           }
         }
         const room = cData.overrides?.[sub.id]?.room || sub.gradeRooms?.[grade] || sub.defaultRoom || "通常教室";
-        subjectAssignments.push({
+        const assignment = {
           className: cls,
           grade: parseInt(grade),
           subject: sub.name,
@@ -3436,7 +4018,10 @@ ${subT}`;
           stdHours,
           room,
           teachers
-        });
+        };
+        if (specialBlockInfos.length > 0)
+          assignment.specialBlocks = specialBlockInfos;
+        subjectAssignments.push(assignment);
       });
     });
     const teachers = (state.teachers || []).map((t) => {
@@ -3461,10 +4046,10 @@ ${subT}`;
     const config = normalizeWeekPatterns(state.weekPatterns);
     const patternIds = config.patterns.map((p) => p.id);
     const schedules = config.patterns.map((p) => scheduleForPattern(state, p.id, patternIds));
-    const hasTimetable = schedules.some((s) => isPlainObject5(s));
-    const missingPatternNames = config.patterns.filter((_, i) => !isPlainObject5(schedules[i])).map((p) => p.name);
+    const hasTimetable = schedules.some((s) => isPlainObject8(s));
+    const missingPatternNames = config.patterns.filter((_, i) => !isPlainObject8(schedules[i])).map((p) => p.name);
     const patternTimetables = config.patterns.map((p, i) => {
-      const grids = hasTimetable ? buildPatternGrids(state, isPlainObject5(schedules[i]) ? schedules[i] : {}, classes, teacherNameById) : { baseTimetable: {}, timetableDetails: {} };
+      const grids = hasTimetable ? buildPatternGrids(state, isPlainObject8(schedules[i]) ? schedules[i] : {}, classes, teacherNameById) : { baseTimetable: {}, timetableDetails: {} };
       return {
         patternId: p.id,
         patternName: p.name,
@@ -3547,7 +4132,7 @@ ${subT}`;
     maxFileBytes: 16 * 1024 * 1024,
     maxBase64Chars: Math.ceil(16 * 1024 * 1024 / 3) * 4
   };
-  function isPlainObject6(v) {
+  function isPlainObject9(v) {
     return typeof v === "object" && v !== null && !Array.isArray(v);
   }
   function checkNumeric(value, label, max) {
@@ -3596,7 +4181,7 @@ ${subT}`;
         }
         for (const item of v)
           stack.push({ v: item, depth: depth + 1 });
-      } else if (isPlainObject6(v)) {
+      } else if (isPlainObject9(v)) {
         const keys = Object.keys(v);
         if (keys.length > INPUT_LIMITS.maxObjectKeys) {
           return `${label}内の項目数が多すぎます`;
@@ -3619,13 +4204,13 @@ ${subT}`;
     if (value.length > max)
       return `${label}の件数（${value.length}）が上限（${max}）を超えています`;
     for (const item of value) {
-      if (!isPlainObject6(item))
+      if (!isPlainObject9(item))
         return `${label}の中身の形式が不正です`;
     }
     return null;
   }
   function validateStateInput(state) {
-    if (!isPlainObject6(state))
+    if (!isPlainObject9(state))
       return "設定データの形式が不正です";
     let err;
     if (err = checkStructure(state, "設定データ"))
@@ -3639,7 +4224,7 @@ ${subT}`;
     if (err = checkObjectArray(state.specialBlocks, "特殊授業データ", INPUT_LIMITS.specialBlocks))
       return err;
     if (state.grades !== undefined && state.grades !== null) {
-      if (!isPlainObject6(state.grades))
+      if (!isPlainObject9(state.grades))
         return "学年・クラス数データの形式が不正です";
       const keys = Object.keys(state.grades);
       if (keys.length > INPUT_LIMITS.gradeKeys)
@@ -3650,14 +4235,14 @@ ${subT}`;
       }
     }
     if (state.periods !== undefined && state.periods !== null) {
-      if (!isPlainObject6(state.periods))
+      if (!isPlainObject9(state.periods))
         return "時限数データの形式が不正です";
       const gradeKeys = Object.keys(state.periods);
       if (gradeKeys.length > INPUT_LIMITS.gradeKeys)
         return "学年の数が上限を超えています";
       for (const g of gradeKeys) {
         const byDay = state.periods[g];
-        if (!isPlainObject6(byDay))
+        if (!isPlainObject9(byDay))
           return "時限数データの形式が不正です";
         const dayKeys = Object.keys(byDay);
         if (dayKeys.length > INPUT_LIMITS.dayKeys)
@@ -3671,7 +4256,7 @@ ${subT}`;
     if (Array.isArray(state.subjects)) {
       for (const sub of state.subjects) {
         if (sub.stdHours !== undefined && sub.stdHours !== null) {
-          if (!isPlainObject6(sub.stdHours))
+          if (!isPlainObject9(sub.stdHours))
             return "教科の標準時数データの形式が不正です";
           for (const g of Object.keys(sub.stdHours)) {
             if (err = checkNumeric(sub.stdHours[g], "教科の標準時数", INPUT_LIMITS.stdHours))
@@ -3698,6 +4283,12 @@ ${subT}`;
               return err;
           }
         }
+        if (b.classTeachers !== undefined && b.classTeachers !== null) {
+          if (!isPlainObject9(b.classTeachers))
+            return "学年一斉のクラス別担当形式が不正です";
+          if (Object.keys(b.classTeachers).length > INPUT_LIMITS.targets)
+            return "学年一斉のクラス別担当数が上限を超えています";
+        }
         if (b.fixedTimes !== undefined && b.fixedTimes !== null) {
           if (!Array.isArray(b.fixedTimes))
             return "特殊授業の固定枠形式が不正です";
@@ -3707,22 +4298,22 @@ ${subT}`;
       }
     }
     if (state.classAssignments !== undefined && state.classAssignments !== null) {
-      if (!isPlainObject6(state.classAssignments))
+      if (!isPlainObject9(state.classAssignments))
         return "クラス担当データの形式が不正です";
       const classKeys = Object.keys(state.classAssignments);
       if (classKeys.length > INPUT_LIMITS.classes)
         return "クラス数が上限を超えています";
       for (const cls of classKeys) {
         const data = state.classAssignments[cls];
-        if (!isPlainObject6(data))
+        if (!isPlainObject9(data))
           return "クラス担当データの形式が不正です";
         if (data.overrides === undefined || data.overrides === null)
           continue;
-        if (!isPlainObject6(data.overrides))
+        if (!isPlainObject9(data.overrides))
           return "クラス担当の詳細データ形式が不正です";
         for (const sid of Object.keys(data.overrides)) {
           const ovr = data.overrides[sid];
-          if (!isPlainObject6(ovr))
+          if (!isPlainObject9(ovr))
             return "クラス担当の詳細データ形式が不正です";
           if (ovr.allocations !== undefined && ovr.allocations !== null) {
             if (err = checkObjectArray(ovr.allocations, "担当分担データ", INPUT_LIMITS.allocations))
@@ -3742,20 +4333,20 @@ ${subT}`;
       }
     }
     if (state.globalBlocks !== undefined && state.globalBlocks !== null) {
-      if (!isPlainObject6(state.globalBlocks))
+      if (!isPlainObject9(state.globalBlocks))
         return "全校不可枠データの形式が不正です";
       if (Object.keys(state.globalBlocks).length > INPUT_LIMITS.globalBlocks) {
         return "全校不可枠の数が上限を超えています";
       }
     }
     if (state.advancedRules !== undefined && state.advancedRules !== null) {
-      if (!isPlainObject6(state.advancedRules))
+      if (!isPlainObject9(state.advancedRules))
         return "配置ルールデータの形式が不正です";
     }
     return null;
   }
   function checkLesson(lesson) {
-    if (!isPlainObject6(lesson))
+    if (!isPlainObject9(lesson))
       return "授業データの形式が不正です";
     const err = checkNumeric(lesson.length, "授業の長さ", INPUT_LIMITS.lessonLength);
     if (err)
@@ -3775,7 +4366,7 @@ ${subT}`;
   function validateScheduleInput(schedule, label) {
     if (schedule === undefined || schedule === null)
       return null;
-    if (!isPlainObject6(schedule))
+    if (!isPlainObject9(schedule))
       return `${label}の形式が不正です`;
     let err;
     if (err = checkStructure(schedule, label))
@@ -3787,7 +4378,7 @@ ${subT}`;
       }
       for (const patternId of keys) {
         const grid = schedule[patternId];
-        if (!isPlainObject6(grid))
+        if (!isPlainObject9(grid))
           return `${label}の形式が不正です`;
         const gridErr = validateScheduleGrid(grid, label);
         if (gridErr)
@@ -3804,7 +4395,7 @@ ${subT}`;
       return `${label}の曜日の数が上限を超えています`;
     for (const d of dayKeys) {
       const byPeriod = schedule[d];
-      if (!isPlainObject6(byPeriod))
+      if (!isPlainObject9(byPeriod))
         return `${label}の形式が不正です`;
       const periodKeys = Object.keys(byPeriod);
       if (periodKeys.length > INPUT_LIMITS.periodKeys)
@@ -3850,11 +4441,11 @@ ${subT}`;
     if (err)
       return err;
     if (input.options !== undefined && input.options !== null) {
-      if (!isPlainObject6(input.options))
+      if (!isPlainObject9(input.options))
         return "出力オプションの形式が不正です";
       for (const group of ["pdf", "spreadsheet"]) {
         const v = input.options[group];
-        if (v !== undefined && v !== null && !isPlainObject6(v)) {
+        if (v !== undefined && v !== null && !isPlainObject9(v)) {
           return "出力オプションの形式が不正です";
         }
       }
