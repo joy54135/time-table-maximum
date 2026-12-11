@@ -1,4 +1,4 @@
-<!-- 時間割NAVI Ver 17.9.0 (GAS版) クライアント一式。
+<!-- 時間割NAVI Ver 17.10.0 (GAS版) クライアント一式。
      スペース版 client/src/legacy.ts と純粋モジュール群を単一ソースとして
      build/build.mjs でバンドル生成したファイル。直接編集しないこと。
      画面・操作・文言はスペース版と同一。サーバー呼び出しは
@@ -463,6 +463,11 @@
       description: "別の端末や前任者の引き継ぎファイル（JSON）を読み込みます。読み込み前の状態は自動バックアップへ退避されます。"
     },
     {
+      id: "annual-rollover",
+      label: "\uD83D\uDD04 年度更新",
+      description: "前年度の設定（教科・特別教室・週パターン・配置ルール）を引き継いで新年度の作成に入ります。配置済み時間割・担任・担当はリセットされ、更新前の状態は保護枠の自動バックアップへ退避されます。"
+    },
+    {
       id: "restart-new",
       label: "\uD83C\uDFEB 新規やり直し",
       description: "現在の設定を全リセットして、プリセット選択から作り直します。リセット前の状態は自動バックアップへ退避されます。",
@@ -470,18 +475,176 @@
     }
   ];
 
+  // ../../ts-spaces/smart-timetable/server/src/engine/fiscalYear.ts
+  var FISCAL_YEAR_MIN = 1900;
+  var FISCAL_YEAR_MAX = 2200;
+  function currentFiscalYear(date = new Date) {
+    const d = date instanceof Date && Number.isFinite(date.getTime()) ? date : new Date;
+    return d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
+  }
+  function parseFiscalYear(value) {
+    let n;
+    if (typeof value === "number") {
+      n = value;
+    } else if (typeof value === "string") {
+      const normalized = value.trim().replace(/[０-９]/g, (c) => String(c.charCodeAt(0) - 65296)).replace(/年度$/, "").trim();
+      if (!/^\d+$/.test(normalized))
+        return null;
+      n = parseInt(normalized, 10);
+    } else {
+      return null;
+    }
+    if (!Number.isInteger(n) || n < FISCAL_YEAR_MIN || n > FISCAL_YEAR_MAX)
+      return null;
+    return n;
+  }
+  function normalizeFiscalYear(value, date = new Date) {
+    return parseFiscalYear(value) ?? currentFiscalYear(date);
+  }
+  function ensureFiscalYear(state, date = new Date) {
+    const year = normalizeFiscalYear(state?.fiscalYear, date);
+    if (state && typeof state === "object" && !Array.isArray(state)) {
+      state.fiscalYear = year;
+    }
+    return year;
+  }
+  function formatFiscalYear(value) {
+    const year = parseFiscalYear(value);
+    return year === null ? "" : `${year}年度`;
+  }
+
+  // ../../ts-spaces/smart-timetable/server/src/engine/inquiries.ts
+  var INQUIRY_NAME_MAX = 50;
+  var INQUIRY_MESSAGE_MAX = 1000;
+  var INQUIRY_MAX_COUNT = 300;
+  function isPlainObject2(v) {
+    return !!v && typeof v === "object" && !Array.isArray(v);
+  }
+  function charLength(s) {
+    return [...s].length;
+  }
+  function sliceChars(s, max) {
+    return [...s].slice(0, max).join("");
+  }
+  function trimText(v) {
+    return typeof v === "string" ? v.trim() : "";
+  }
+  function normalizeCreatedAt(v) {
+    if (typeof v !== "string" || !v.trim())
+      return "";
+    const d = new Date(v);
+    return Number.isFinite(d.getTime()) ? d.toISOString() : "";
+  }
+  function normalizeInquiries(value) {
+    if (!Array.isArray(value))
+      return [];
+    const out = [];
+    const seenIds = new Set;
+    value.forEach((row, index) => {
+      if (!isPlainObject2(row))
+        return;
+      const name = sliceChars(trimText(row.name), INQUIRY_NAME_MAX);
+      const message = sliceChars(trimText(row.message), INQUIRY_MESSAGE_MAX);
+      if (!name || !message)
+        return;
+      let id = typeof row.id === "string" ? row.id.trim() : "";
+      if (!id || seenIds.has(id))
+        id = `inquiry-restored-${index + 1}`;
+      while (seenIds.has(id))
+        id = `${id}-x`;
+      seenIds.add(id);
+      out.push({ id, name, message, createdAt: normalizeCreatedAt(row.createdAt) });
+    });
+    return out.slice(-INQUIRY_MAX_COUNT);
+  }
+  function ensureInquiries(state) {
+    const list = normalizeInquiries(state?.inquiries);
+    if (isPlainObject2(state))
+      state.inquiries = list;
+    return list;
+  }
+  function listInquiries(state) {
+    return normalizeInquiries(state?.inquiries).map((inquiry, index) => ({ inquiry, index })).sort((a, b) => {
+      const byDate = (b.inquiry.createdAt || "").localeCompare(a.inquiry.createdAt || "");
+      return byDate !== 0 ? byDate : b.index - a.index;
+    }).map(({ inquiry }) => inquiry);
+  }
+  function validateInquiryInput(name, message) {
+    const value = { name: trimText(name), message: trimText(message) };
+    const errors = {};
+    if (!value.name) {
+      errors.name = "お名前を入力してください。";
+    } else if (charLength(value.name) > INQUIRY_NAME_MAX) {
+      errors.name = `お名前は${INQUIRY_NAME_MAX}文字以内で入力してください。`;
+    }
+    if (!value.message) {
+      errors.message = "お問い合わせ内容を入力してください。";
+    } else if (charLength(value.message) > INQUIRY_MESSAGE_MAX) {
+      errors.message = `お問い合わせ内容は${INQUIRY_MESSAGE_MAX}文字以内で入力してください。`;
+    }
+    return { ok: Object.keys(errors).length === 0, errors, value };
+  }
+  function addInquiry(state, input, options = {}) {
+    const checked = validateInquiryInput(input?.name, input?.message);
+    if (!checked.ok)
+      return { ok: false, errors: checked.errors, inquiry: null };
+    const list = ensureInquiries(state);
+    if (list.length >= INQUIRY_MAX_COUNT) {
+      return {
+        ok: false,
+        errors: {
+          form: `保存できるお問い合わせは${INQUIRY_MAX_COUNT}件までです。古いものを削除してから送信してください。`
+        },
+        inquiry: null
+      };
+    }
+    const now = options.now instanceof Date && Number.isFinite(options.now.getTime()) ? options.now : new Date;
+    let id = typeof options.id === "string" && options.id.trim() ? options.id.trim() : `inquiry_${now.getTime().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
+    const seenIds = new Set(list.map((i) => i.id));
+    while (seenIds.has(id))
+      id = `${id}-x`;
+    const inquiry = {
+      id,
+      name: checked.value.name,
+      message: checked.value.message,
+      createdAt: now.toISOString()
+    };
+    list.push(inquiry);
+    if (isPlainObject2(state))
+      state.inquiries = list;
+    return { ok: true, errors: {}, inquiry };
+  }
+  function removeInquiry(state, id) {
+    const list = ensureInquiries(state);
+    const target = typeof id === "string" ? id : "";
+    const next = list.filter((i) => i.id !== target);
+    if (next.length === list.length)
+      return false;
+    if (isPlainObject2(state))
+      state.inquiries = next;
+    return true;
+  }
+  function formatInquiryDate(createdAt) {
+    const iso = normalizeCreatedAt(createdAt);
+    if (!iso)
+      return "日時不明";
+    const d = new Date(iso);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
   // ../../ts-spaces/smart-timetable/server/src/engine/coordinate.ts
   var DATA_VERSION = 2;
   var INTENT_TAGS = ["normal", "exchange", "tt", "expansion", "whole-grade"];
   var DAY_ORDER = ["月", "火", "水", "木", "金", "土", "日"];
-  function isPlainObject2(v) {
+  function isPlainObject3(v) {
     return !!v && typeof v === "object" && !Array.isArray(v);
   }
   function deepClone(v) {
     return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
   }
   function isLegacyState(parsed) {
-    if (!isPlainObject2(parsed))
+    if (!isPlainObject3(parsed))
       return false;
     const v = parsed.dataVersion;
     return !(typeof v === "number" && v >= DATA_VERSION);
@@ -514,7 +677,7 @@
     return null;
   }
   function annotateRequirementLesson(lesson, patternId = DEFAULT_PATTERN_ID) {
-    if (!isPlainObject2(lesson))
+    if (!isPlainObject3(lesson))
       return lesson;
     lesson.requirementId = lesson.id;
     lesson.intentTag = normalizeIntentTag(lesson);
@@ -526,7 +689,7 @@
   }
   function normalizeScheduleCoordinates(schedule, unassigned, patternId = DEFAULT_PATTERN_ID) {
     const startSlotById = {};
-    if (isPlainObject2(schedule)) {
+    if (isPlainObject3(schedule)) {
       const days = Object.keys(schedule).sort((a, b) => {
         const ia = DAY_ORDER.indexOf(a);
         const ib = DAY_ORDER.indexOf(b);
@@ -534,7 +697,7 @@
       });
       for (const day of days) {
         const dayObj = schedule[day];
-        if (!isPlainObject2(dayObj))
+        if (!isPlainObject3(dayObj))
           continue;
         const periods = Object.keys(dayObj).map((p) => parseInt(p, 10)).filter((p) => Number.isFinite(p)).sort((a, b) => a - b);
         for (const period of periods) {
@@ -542,7 +705,7 @@
           if (!Array.isArray(cell))
             continue;
           for (const lesson of cell) {
-            if (isPlainObject2(lesson) && lesson.id !== undefined && !startSlotById[lesson.id]) {
+            if (isPlainObject3(lesson) && lesson.id !== undefined && !startSlotById[lesson.id]) {
               startSlotById[lesson.id] = { patternId, day, period };
             }
           }
@@ -550,14 +713,14 @@
       }
       for (const day of Object.keys(schedule)) {
         const dayObj = schedule[day];
-        if (!isPlainObject2(dayObj))
+        if (!isPlainObject3(dayObj))
           continue;
         for (const period of Object.keys(dayObj)) {
           const cell = dayObj[period];
           if (!Array.isArray(cell))
             continue;
           for (const lesson of cell) {
-            if (!isPlainObject2(lesson))
+            if (!isPlainObject3(lesson))
               continue;
             const slot = startSlotById[lesson.id] || {
               patternId,
@@ -576,7 +739,7 @@
     }
     if (Array.isArray(unassigned)) {
       for (const lesson of unassigned) {
-        if (!isPlainObject2(lesson))
+        if (!isPlainObject3(lesson))
           continue;
         lesson.requirementId = lesson.id;
         lesson.intentTag = normalizeIntentTag(lesson);
@@ -588,18 +751,18 @@
     }
   }
   function wrapSchedule(schedule, patternId = DEFAULT_PATTERN_ID) {
-    if (!isPlainObject2(schedule))
+    if (!isPlainObject3(schedule))
       return schedule ?? null;
     return { [patternId]: schedule };
   }
   function unwrapSchedule(schedule, patternId = DEFAULT_PATTERN_ID) {
-    if (!isPlainObject2(schedule))
+    if (!isPlainObject3(schedule))
       return schedule ?? null;
-    if (isPlainObject2(schedule[patternId]))
+    if (isPlainObject3(schedule[patternId]))
       return schedule[patternId];
     if (Object.keys(schedule).some((k) => DAY_ORDER.includes(k)))
       return schedule;
-    const firstKey = Object.keys(schedule).find((k) => isPlainObject2(schedule[k]));
+    const firstKey = Object.keys(schedule).find((k) => isPlainObject3(schedule[k]));
     return firstKey ? schedule[firstKey] : schedule;
   }
   function activePatternId(state) {
@@ -608,7 +771,7 @@
     return config.patterns.some((p) => p.id === id) ? id : config.patterns[0].id;
   }
   function isPatternMap(schedule, config) {
-    if (!isPlainObject2(schedule))
+    if (!isPlainObject3(schedule))
       return false;
     const keys = Object.keys(schedule);
     if (keys.some((k) => DAY_ORDER.includes(k)))
@@ -616,17 +779,17 @@
     return keys.some((k) => config.patterns.some((p) => p.id === k));
   }
   function normalizeStateCoordinates(state) {
-    if (!isPlainObject2(state))
+    if (!isPlainObject3(state))
       return;
     const config = ensureWeekPatterns(state);
     const patternId = activePatternId(state);
-    if (isPlainObject2(state.patternSchedules)) {
+    if (isPlainObject3(state.patternSchedules)) {
       for (const p of config.patterns) {
-        if (isPlainObject2(state.patternSchedules[p.id])) {
+        if (isPlainObject3(state.patternSchedules[p.id])) {
           normalizeScheduleCoordinates(state.patternSchedules[p.id], [], p.id);
         }
       }
-      if (isPlainObject2(state.patternSchedules[patternId])) {
+      if (isPlainObject3(state.patternSchedules[patternId])) {
         state.generatedSchedule = state.patternSchedules[patternId];
       }
       normalizeScheduleCoordinates(null, state.unassigned, patternId);
@@ -635,15 +798,15 @@
     }
     if (Array.isArray(state.scheduleHistory)) {
       for (const snap of state.scheduleHistory) {
-        if (isPlainObject2(snap)) {
+        if (isPlainObject3(snap)) {
           normalizeScheduleCoordinates(snap.schedule, snap.unassigned, patternId);
         }
       }
     }
-    if (isPlainObject2(state.best)) {
+    if (isPlainObject3(state.best)) {
       if (isPatternMap(state.best.schedule, config)) {
         for (const p of config.patterns) {
-          if (isPlainObject2(state.best.schedule[p.id])) {
+          if (isPlainObject3(state.best.schedule[p.id])) {
             normalizeScheduleCoordinates(state.best.schedule[p.id], [], p.id);
           }
         }
@@ -654,7 +817,7 @@
     }
   }
   function serializeState(state) {
-    if (!isPlainObject2(state))
+    if (!isPlainObject3(state))
       return state;
     normalizeStateCoordinates(state);
     const config = normalizeWeekPatterns(state.weekPatterns);
@@ -662,9 +825,11 @@
     const out = { ...state };
     out.dataVersion = DATA_VERSION;
     out.initialized = normalizeInitialized(state.initialized);
+    out.fiscalYear = normalizeFiscalYear(state.fiscalYear);
+    out.inquiries = normalizeInquiries(state.inquiries);
     out.weekPatterns = config;
     out.activePatternId = patternId;
-    if (isPlainObject2(state.patternSchedules)) {
+    if (isPlainObject3(state.patternSchedules)) {
       out.generatedSchedule = {
         ...state.patternSchedules,
         [patternId]: state.generatedSchedule
@@ -675,10 +840,10 @@
     delete out.patternSchedules;
     if (Array.isArray(state.scheduleHistory)) {
       out.scheduleHistory = state.scheduleHistory.map((snap) => {
-        if (!isPlainObject2(snap))
+        if (!isPlainObject3(snap))
           return snap;
         const copy = { ...snap };
-        if (isPlainObject2(snap.patternSchedules)) {
+        if (isPlainObject3(snap.patternSchedules)) {
           copy.schedule = { ...snap.patternSchedules };
           if (snap.schedule)
             copy.schedule[patternId] = snap.schedule;
@@ -689,7 +854,7 @@
         return copy;
       });
     }
-    if (isPlainObject2(state.best)) {
+    if (isPlainObject3(state.best)) {
       out.best = {
         ...state.best,
         schedule: isPatternMap(state.best.schedule, config) ? state.best.schedule : wrapSchedule(state.best.schedule, patternId)
@@ -698,7 +863,7 @@
     return out;
   }
   function deserializeState(parsed) {
-    if (!isPlainObject2(parsed))
+    if (!isPlainObject3(parsed))
       return parsed;
     const state = deepClone(parsed);
     const config = ensureWeekPatterns(state);
@@ -706,14 +871,14 @@
     state.activePatternId = patternId;
     if (config.mode === "multi" && isPatternMap(state.generatedSchedule, config)) {
       state.patternSchedules = state.generatedSchedule;
-      if (!isPlainObject2(state.patternSchedules[patternId])) {
-        const firstPresent = config.patterns.find((p) => isPlainObject2(state.patternSchedules[p.id]));
+      if (!isPlainObject3(state.patternSchedules[patternId])) {
+        const firstPresent = config.patterns.find((p) => isPlainObject3(state.patternSchedules[p.id]));
         state.activePatternId = firstPresent ? firstPresent.id : patternId;
       }
       state.generatedSchedule = state.patternSchedules[state.activePatternId] || null;
     } else {
       state.generatedSchedule = unwrapSchedule(state.generatedSchedule, patternId);
-      if (config.mode === "multi" && isPlainObject2(state.generatedSchedule)) {
+      if (config.mode === "multi" && isPlainObject3(state.generatedSchedule)) {
         state.patternSchedules = { [patternId]: state.generatedSchedule };
       } else {
         delete state.patternSchedules;
@@ -721,16 +886,18 @@
     }
     if (Array.isArray(state.scheduleHistory)) {
       for (const snap of state.scheduleHistory) {
-        if (isPlainObject2(snap) && !(config.mode === "multi" && isPatternMap(snap.schedule, config))) {
+        if (isPlainObject3(snap) && !(config.mode === "multi" && isPatternMap(snap.schedule, config))) {
           snap.schedule = unwrapSchedule(snap.schedule, patternId);
         }
       }
     }
-    if (isPlainObject2(state.best) && !(config.mode === "multi" && isPatternMap(state.best.schedule, config))) {
+    if (isPlainObject3(state.best) && !(config.mode === "multi" && isPatternMap(state.best.schedule, config))) {
       state.best.schedule = unwrapSchedule(state.best.schedule, patternId);
     }
     state.dataVersion = DATA_VERSION;
     state.initialized = normalizeInitialized(state.initialized);
+    ensureFiscalYear(state);
+    ensureInquiries(state);
     normalizeStateCoordinates(state);
     return state;
   }
@@ -1695,7 +1862,8 @@
     "before-week-pattern": "週パターン変更前",
     "before-elementary-preset": "小学校プリセット適用前",
     "before-max-hours-bulk": "上限時数一括変更前",
-    "before-restart": "新規やり直し前"
+    "before-restart": "新規やり直し前",
+    "before-annual-rollover": "年度更新前"
   };
   var MAX_BACKUP_GENERATIONS = 8;
   function parseBackupGenerations(raw) {
@@ -1710,14 +1878,46 @@
       return [];
     }
   }
+  function keepWithinGenerationCount(generations, max) {
+    const limit = Math.max(1, max);
+    let unprotected = 0;
+    return generations.filter((g) => {
+      if (g.protected)
+        return true;
+      unprotected++;
+      return unprotected <= limit;
+    });
+  }
+  function oldestPrunableBackupIndex(generations) {
+    const list = Array.isArray(generations) ? generations : [];
+    for (let i = list.length - 1;i >= 1; i--) {
+      if (!list[i]?.protected)
+        return i;
+    }
+    return -1;
+  }
+  function protectedBackupGeneration(generations) {
+    return (generations || []).find((g) => g.protected) || null;
+  }
   function pushBackupGeneration(generations, entry, max = MAX_BACKUP_GENERATIONS) {
-    const list = Array.isArray(generations) ? generations.slice() : [];
+    let list = Array.isArray(generations) ? generations.slice() : [];
+    if (entry.protected) {
+      list = list.map((g) => g.protected ? { ...g, protected: false } : g);
+    }
     const newest = list[0];
     if (newest && JSON.stringify(newest.data) === JSON.stringify(entry.data)) {
-      return list.slice(0, max);
+      if (entry.protected && !newest.protected) {
+        list[0] = {
+          ...newest,
+          savedAt: entry.savedAt,
+          reason: entry.reason,
+          protected: true
+        };
+      }
+      return keepWithinGenerationCount(list, max);
     }
     list.unshift(entry);
-    return list.slice(0, max);
+    return keepWithinGenerationCount(list, max);
   }
   function findBackupGeneration(generations, id) {
     return (generations || []).find((g) => g.id === id) || null;
@@ -1729,8 +1929,8 @@
     const pad = (n) => String(n).padStart(2, "0");
     const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}` + `_${pad(date.getHours())}${pad(date.getMinutes())}`;
     const school = sanitizeFileNamePart(state?.schoolName);
-    const yearRaw = state?.schoolYear ?? state?.year;
-    const year = yearRaw ? sanitizeFileNamePart(`${yearRaw}年度`) : "";
+    const yearRaw = parseFiscalYear(state?.fiscalYear) ?? parseFiscalYear(state?.schoolYear) ?? parseFiscalYear(state?.year);
+    const year = yearRaw ? `${yearRaw}年度` : "";
     const parts = ["引き継ぎデータ", school, year, stamp].filter(Boolean);
     const unassigned = typeof unassignedCount === "number" ? `_未配置${unassignedCount}` : "";
     return `${parts.join("_")}${unassigned}.json`;
@@ -1744,9 +1944,12 @@
     }
   }
   function trimBackupGenerations(generations, maxCount = MAX_BACKUP_GENERATIONS, maxBytes = MAX_BACKUP_GENERATIONS_BYTES) {
-    let list = (Array.isArray(generations) ? generations : []).slice(0, Math.max(1, maxCount));
-    while (list.length > 1 && backupGenerationsBytes(list) > maxBytes) {
-      list = list.slice(0, -1);
+    let list = keepWithinGenerationCount(Array.isArray(generations) ? generations : [], maxCount);
+    while (backupGenerationsBytes(list) > maxBytes) {
+      const idx = oldestPrunableBackupIndex(list);
+      if (idx < 0)
+        break;
+      list = list.filter((_, i) => i !== idx);
     }
     return list;
   }
@@ -1771,7 +1974,8 @@
         setItem(JSON.stringify(candidate));
         return { ok: true, kept: candidate.length, pruned };
       } catch (error) {
-        if (candidate.length <= 1) {
+        const idx = oldestPrunableBackupIndex(candidate);
+        if (idx < 0) {
           return {
             ok: false,
             kept: 0,
@@ -1779,7 +1983,7 @@
             failure: isStorageQuotaError(error) ? "quota" : "error"
           };
         }
-        candidate = candidate.slice(0, -1);
+        candidate = candidate.filter((_, i) => i !== idx);
         pruned++;
       }
     }
@@ -1798,7 +2002,7 @@
   // ../../ts-spaces/smart-timetable/server/src/engine/roster.ts
   var DEFAULT_TEACHER_MAX_HOURS = 24;
   var HOMEROOM_BULK_MARKER = "homeroom-bulk";
-  function isPlainObject3(v) {
+  function isPlainObject4(v) {
     return !!v && typeof v === "object" && !Array.isArray(v);
   }
   function normalizeDigits(s) {
@@ -2000,12 +2204,12 @@
     return finish();
   }
   function ensureClassAssignment(state, cls) {
-    if (!isPlainObject3(state.classAssignments))
+    if (!isPlainObject4(state.classAssignments))
       state.classAssignments = {};
-    if (!isPlainObject3(state.classAssignments[cls])) {
+    if (!isPlainObject4(state.classAssignments[cls])) {
       state.classAssignments[cls] = { homeroom: "", overrides: {} };
     }
-    if (!isPlainObject3(state.classAssignments[cls].overrides)) {
+    if (!isPlainObject4(state.classAssignments[cls].overrides)) {
       state.classAssignments[cls].overrides = {};
     }
     return state.classAssignments[cls];
@@ -2023,13 +2227,13 @@
   function pruneTeacherReferences(state, aliveIds) {
     Object.keys(state.classAssignments || {}).forEach((cls) => {
       const cd = state.classAssignments[cls];
-      if (!isPlainObject3(cd))
+      if (!isPlainObject4(cd))
         return;
       if (cd.homeroom && !aliveIds.has(cd.homeroom))
         cd.homeroom = "";
       Object.keys(cd.overrides || {}).forEach((sid) => {
         const ov = cd.overrides[sid];
-        if (!isPlainObject3(ov))
+        if (!isPlainObject4(ov))
           return;
         if (ov.teacherId && !aliveIds.has(ov.teacherId)) {
           delete ov.teacherId;
@@ -2142,7 +2346,7 @@
   }
   function applyHomeroomBulkAssignment(state, options = {}) {
     const summary = { filled: 0, followed: 0, protectedCount: 0, cleared: 0, noHomeroomClasses: 0 };
-    if (!isPlainObject3(state.classAssignments))
+    if (!isPlainObject4(state.classAssignments))
       state.classAssignments = {};
     const subjects = Array.isArray(state.subjects) ? state.subjects : [];
     const specialBlocks = Array.isArray(state.specialBlocks) ? state.specialBlocks : [];
@@ -2164,7 +2368,7 @@
         summary.noHomeroomClasses++;
         Object.keys(cd.overrides).forEach((sid) => {
           const ov = cd.overrides[sid];
-          if (isPlainObject3(ov) && ov.assignedVia === HOMEROOM_BULK_MARKER && ov.teacherId) {
+          if (isPlainObject4(ov) && ov.assignedVia === HOMEROOM_BULK_MARKER && ov.teacherId) {
             delete ov.teacherId;
             delete ov.assignedVia;
             summary.cleared++;
@@ -2179,7 +2383,7 @@
         const specialHours = specialBlocks.filter((b) => b.subjectId === sub.id && (b.targets || []).includes(cls)).reduce((sum, b) => sum + (parseInt(b.hours) || 0), 0);
         if (specialHours >= std)
           return;
-        if (!isPlainObject3(cd.overrides[sub.id]))
+        if (!isPlainObject4(cd.overrides[sub.id]))
           cd.overrides[sub.id] = {};
         const ov = cd.overrides[sub.id];
         if (Array.isArray(ov.allocations) && ov.allocations.length > 0) {
@@ -2296,11 +2500,11 @@
     const summary = countBulkSubjectAssignment(state, classes, subjectIds, teacherId);
     if (!teacherId)
       return summary;
-    if (!isPlainObject3(state.classAssignments))
+    if (!isPlainObject4(state.classAssignments))
       state.classAssignments = {};
     bulkApplicablePairs(state, classes, subjectIds).forEach(({ cls, subjectId }) => {
       const cd = ensureClassAssignment(state, cls);
-      if (!isPlainObject3(cd.overrides[subjectId]))
+      if (!isPlainObject4(cd.overrides[subjectId]))
         cd.overrides[subjectId] = {};
       const ov = cd.overrides[subjectId];
       ov.teacherId = teacherId;
@@ -2311,7 +2515,7 @@
   }
   var NG_DAYS = ["月", "火", "水", "木", "金"];
   function ensureNgTimes(teacher) {
-    if (!isPlainObject3(teacher.ngTimes))
+    if (!isPlainObject4(teacher.ngTimes))
       teacher.ngTimes = {};
     return teacher.ngTimes;
   }
@@ -2321,7 +2525,7 @@
     let changed = 0;
     let already = 0;
     for (const t of teachers) {
-      const ng = isPlainObject3(t.ngTimes) ? t.ngTimes : {};
+      const ng = isPlainObject4(t.ngTimes) ? t.ngTimes : {};
       for (const slot of uniqueSlots) {
         if (unavailable ? ng[slot] === true : !ng[slot])
           already++;
@@ -2367,7 +2571,7 @@
     let already = 0;
     let removed = 0;
     for (const t of teachers) {
-      const ng = isPlainObject3(t.ngTimes) ? t.ngTimes : {};
+      const ng = isPlainObject4(t.ngTimes) ? t.ngTimes : {};
       const prevAdded = Array.isArray(t.workdayPatternAddedSlots) ? t.workdayPatternAddedSlots : [];
       for (const slot of prevAdded) {
         if (!slotSet.has(slot) && ng[slot])
@@ -2420,7 +2624,7 @@
     const teachers = (Array.isArray(state.teachers) ? state.teachers : []).filter((t) => teacherIds.includes(t.id));
     let removed = 0;
     for (const t of teachers) {
-      const ng = isPlainObject3(t.ngTimes) ? t.ngTimes : {};
+      const ng = isPlainObject4(t.ngTimes) ? t.ngTimes : {};
       const added = Array.isArray(t.workdayPatternAddedSlots) ? t.workdayPatternAddedSlots : [];
       for (const slot of added)
         if (ng[slot])
@@ -2444,13 +2648,13 @@
   function ngEntryScope(entry) {
     if (!entry)
       return;
-    if (isPlainObject3(entry) && typeof entry.patternId === "string" && entry.patternId) {
+    if (isPlainObject4(entry) && typeof entry.patternId === "string" && entry.patternId) {
       return entry.patternId;
     }
     return null;
   }
   function ngLineState(ngTimes, keys, scopePatternId = null) {
-    const map = isPlainObject3(ngTimes) ? ngTimes : {};
+    const map = isPlainObject4(ngTimes) ? ngTimes : {};
     const scope = scopePatternId || null;
     let on = 0;
     let other = 0;
@@ -2552,16 +2756,16 @@
   }
 
   // ../../ts-spaces/smart-timetable/server/src/engine/partial.ts
-  function isPlainObject4(v) {
+  function isPlainObject5(v) {
     return !!v && typeof v === "object" && !Array.isArray(v);
   }
   function collectPlacedLessons(schedule) {
     const placed = new Map;
-    if (!isPlainObject4(schedule))
+    if (!isPlainObject5(schedule))
       return placed;
     for (const day of Object.keys(schedule)) {
       const dayObj = schedule[day];
-      if (!isPlainObject4(dayObj))
+      if (!isPlainObject5(dayObj))
         continue;
       const periods = Object.keys(dayObj).map((p) => parseInt(p, 10)).filter((p) => Number.isFinite(p)).sort((a, b) => a - b);
       for (const period of periods) {
@@ -2569,7 +2773,7 @@
         if (!Array.isArray(cell))
           continue;
         for (const lesson of cell) {
-          if (isPlainObject4(lesson) && lesson.id !== undefined && !placed.has(lesson.id)) {
+          if (isPlainObject5(lesson) && lesson.id !== undefined && !placed.has(lesson.id)) {
             placed.set(lesson.id, { lesson, day, period });
           }
         }
@@ -2870,11 +3074,21 @@
   }
   function allIssues(state) {
     const precheck = checkBeforeGeneration(state);
-    return [
+    const issues = [
       ...precheck.fatal.map((i) => toDiagnosisIssue(i, "fatal")),
       ...checkFixedFrameConflicts(state).map((i) => toDiagnosisIssue(i, "fatal")),
       ...precheck.warnings.map((i) => toDiagnosisIssue(i, "warning"))
     ];
+    if (state?.weekPatternAnchorsNeedReview === true && normalizeWeekPatterns(state?.weekPatterns).mode === "multi") {
+      issues.push({
+        code: "week-pattern-anchor-review",
+        message: "週パターンの回転アンカー（学期始め・夏休み明け・冬休み明けの開始パターン）が未確認です。年度が替わると暦が変わるため、ステップ1で確認してください。",
+        step: 1,
+        severity: "unset",
+        category: "warning"
+      });
+    }
+    return issues;
   }
   function diagnoseState(state) {
     const issues = allIssues(state);
@@ -2901,7 +3115,7 @@
   }
 
   // ../../ts-spaces/smart-timetable/server/src/engine/patternGrid.ts
-  function isPlainObject5(v) {
+  function isPlainObject6(v) {
     return !!v && typeof v === "object" && !Array.isArray(v);
   }
   function deepClone2(v) {
@@ -2918,18 +3132,18 @@
     return grid;
   }
   function ensureCell(grid, day, period) {
-    if (!isPlainObject5(grid[day]))
+    if (!isPlainObject6(grid[day]))
       grid[day] = {};
     if (!Array.isArray(grid[day][period]))
       grid[day][period] = [];
     return grid[day][period];
   }
   function eachCell(grid, fn) {
-    if (!isPlainObject5(grid))
+    if (!isPlainObject6(grid))
       return;
     for (const day of Object.keys(grid)) {
       const dayObj = grid[day];
-      if (!isPlainObject5(dayObj))
+      if (!isPlainObject6(dayObj))
         continue;
       for (const periodKey of Object.keys(dayObj)) {
         const cell = dayObj[periodKey];
@@ -2939,7 +3153,7 @@
     }
   }
   function isPatternScheduleMap(schedule, config) {
-    if (!isPlainObject5(schedule))
+    if (!isPlainObject6(schedule))
       return false;
     const keys = Object.keys(schedule);
     if (keys.some((k) => DAY_ORDER2.includes(k)))
@@ -2956,7 +3170,7 @@
     if (isPatternScheduleMap(schedule, config)) {
       for (const p of config.patterns) {
         const grid = schedule[p.id];
-        if (isPlainObject5(grid))
+        if (isPlainObject6(grid))
           schedules[p.id] = deepClone2(grid);
       }
       const source = config.patterns.map((p) => schedules[p.id]).find((g) => Object.keys(g || {}).length > 0);
@@ -2973,17 +3187,17 @@
         if (!hasLessons && source && source !== grid) {
           eachCell(source, (day, period, cell) => {
             cell.forEach((lesson) => {
-              if (isPlainObject5(lesson) && lesson.scope !== "pattern") {
+              if (isPlainObject6(lesson) && lesson.scope !== "pattern") {
                 place(grid, day, period, lesson);
               }
             });
           });
         }
       }
-    } else if (isPlainObject5(schedule)) {
+    } else if (isPlainObject6(schedule)) {
       eachCell(schedule, (day, period, cell) => {
         cell.forEach((lesson) => {
-          if (!isPlainObject5(lesson))
+          if (!isPlainObject6(lesson))
             return;
           if (lesson.scope === "pattern" && lesson.patternId && schedules[lesson.patternId]) {
             place(schedules[lesson.patternId], day, period, lesson);
@@ -3000,7 +3214,7 @@
   }
   function syncCommonFromActive(board, activePatternId) {
     const activeGrid = board.schedules[activePatternId];
-    if (!isPlainObject5(activeGrid))
+    if (!isPlainObject6(activeGrid))
       return [];
     const authoritative = new Map;
     collectPlacedLessons(activeGrid).forEach(({ lesson, day, period }, id) => {
@@ -3013,10 +3227,10 @@
       if (pid === activePatternId)
         continue;
       const grid = board.schedules[pid];
-      if (!isPlainObject5(grid))
+      if (!isPlainObject6(grid))
         continue;
       eachCell(grid, (day, period) => {
-        grid[day][period] = grid[day][period].filter((l) => !isPlainObject5(l) || l.scope === "pattern");
+        grid[day][period] = grid[day][period].filter((l) => !isPlainObject6(l) || l.scope === "pattern");
       });
       authoritative.forEach(({ day, period, lesson }) => {
         const len = lesson.length || 1;
@@ -3116,7 +3330,7 @@
       if (p.id === activePatternId)
         continue;
       const grid = board.schedules[p.id];
-      if (!isPlainObject5(grid))
+      if (!isPlainObject6(grid))
         continue;
       for (let i = 0;i < len; i++) {
         const cell = ensureCell(grid, day, period + i);
@@ -3191,20 +3405,20 @@
   var HOKYO_LINK_FORMAT = "smart-timetable-hokyo-link";
   var HOKYO_LINK_VERSION = 2;
   var DAYS2 = ["月", "火", "水", "木", "金"];
-  function isPlainObject6(v) {
+  function isPlainObject7(v) {
     return !!v && typeof v === "object" && !Array.isArray(v);
   }
   function scheduleForPattern(state, patternId, patternIds) {
-    if (isPlainObject6(state.patternSchedules) && isPlainObject6(state.patternSchedules[patternId])) {
+    if (isPlainObject7(state.patternSchedules) && isPlainObject7(state.patternSchedules[patternId])) {
       return state.patternSchedules[patternId];
     }
     const generated = state.generatedSchedule;
-    if (!isPlainObject6(generated))
+    if (!isPlainObject7(generated))
       return null;
     const keys = Object.keys(generated);
     const isPatternMap = !keys.some((k) => DAYS2.includes(k)) && keys.some((k) => patternIds.includes(k));
     if (isPatternMap) {
-      return isPlainObject6(generated[patternId]) ? generated[patternId] : null;
+      return isPlainObject7(generated[patternId]) ? generated[patternId] : null;
     }
     const activeId = typeof state.activePatternId === "string" && patternIds.includes(state.activePatternId) ? state.activePatternId : patternIds[0];
     return patternId === activeId ? generated : null;
@@ -3213,7 +3427,7 @@
     let m = 6;
     if (state.periods) {
       Object.values(state.periods).forEach((dObj) => {
-        if (isPlainObject6(dObj)) {
+        if (isPlainObject7(dObj)) {
           Object.values(dObj).forEach((v) => {
             if (parseInt(v) > m)
               m = parseInt(v);
@@ -3359,10 +3573,10 @@
     const config = normalizeWeekPatterns(state.weekPatterns);
     const patternIds = config.patterns.map((p) => p.id);
     const schedules = config.patterns.map((p) => scheduleForPattern(state, p.id, patternIds));
-    const hasTimetable = schedules.some((s) => isPlainObject6(s));
-    const missingPatternNames = config.patterns.filter((_, i) => !isPlainObject6(schedules[i])).map((p) => p.name);
+    const hasTimetable = schedules.some((s) => isPlainObject7(s));
+    const missingPatternNames = config.patterns.filter((_, i) => !isPlainObject7(schedules[i])).map((p) => p.name);
     const patternTimetables = config.patterns.map((p, i) => {
-      const grids = hasTimetable ? buildPatternGrids(state, isPlainObject6(schedules[i]) ? schedules[i] : {}, classes, teacherNameById) : { baseTimetable: {}, timetableDetails: {} };
+      const grids = hasTimetable ? buildPatternGrids(state, isPlainObject7(schedules[i]) ? schedules[i] : {}, classes, teacherNameById) : { baseTimetable: {}, timetableDetails: {} };
       return {
         patternId: p.id,
         patternName: p.name,
@@ -3388,6 +3602,7 @@
       version: HOKYO_LINK_VERSION,
       exportedAt: options.exportedAt || new Date().toISOString(),
       source: { app: "時間割NAVI（旧Smart TimeTable）", appVersion: options.appVersion },
+      fiscalYear: parseFiscalYear(state.fiscalYear),
       classes,
       grades: state.grades || {},
       teachers,
@@ -3409,6 +3624,484 @@
       baseTimetable,
       timetableDetails,
       patternTimetables,
+      warnings
+    };
+  }
+
+  // ../../ts-spaces/smart-timetable/server/src/engine/saveStatus.ts
+  var HANDOVER_DUE_DAYS = 7;
+  var DAY_MS = 86400000;
+  function parseStoredDate(raw) {
+    if (!raw)
+      return null;
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) ? new Date(parsed) : null;
+  }
+  function daysSince(date, now) {
+    return Math.floor((now.getTime() - date.getTime()) / DAY_MS);
+  }
+  function isHandoverDue(lastExportAt, now) {
+    if (!lastExportAt)
+      return true;
+    return daysSince(lastExportAt, now) >= HANDOVER_DUE_DAYS;
+  }
+  function resolveSaveBadge(input) {
+    const handoverDue = isHandoverDue(input.lastExportAt, input.now);
+    if (input.autoSaveFailed || input.preserveCorruptDraft) {
+      return { kind: "failed", label: "保存失敗", dot: "red", handoverDue };
+    }
+    if (input.saving) {
+      return { kind: "saving", label: "保存中…", dot: "saving", handoverDue };
+    }
+    if (handoverDue) {
+      return { kind: "handover-due", label: "保存済", dot: "yellow", handoverDue };
+    }
+    return { kind: "saved", label: "保存済", dot: "green", handoverDue };
+  }
+  function saveBadgeDescription(badge) {
+    switch (badge.kind) {
+      case "failed":
+        return "保存状態: 保存失敗。自動保存できていません。タップして対処方法を開く";
+      case "saving":
+        return "保存状態: 保存中。タップして詳細を開く";
+      case "handover-due":
+        return "保存状態: 保存済。引き継ぎ用データ保存をおすすめします。タップして詳細を開く";
+      default:
+        return "保存状態: 保存済。タップして詳細を開く";
+    }
+  }
+  function formatSaveDateTime(date, now) {
+    const pad = (n) => String(n).padStart(2, "0");
+    const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    const day = `${date.getMonth() + 1}月${date.getDate()}日`;
+    return date.getFullYear() === now.getFullYear() ? `${day} ${time}` : `${date.getFullYear()}年${day} ${time}`;
+  }
+  function saveFailureSteps() {
+    return [
+      {
+        order: 1,
+        title: "まず引き継ぎファイルを保存",
+        detail: "現在の時間割と設定をファイルに保存しておくと、自動保存できていない間も作業が失われません。",
+        action: "handover"
+      },
+      {
+        order: 2,
+        title: "古い世代バックアップを削除",
+        detail: "保存容量を空けると、自動保存できるようになる場合があります。削除後に自動保存を再試行します。",
+        action: "delete-oldest"
+      }
+    ];
+  }
+  function saveStatusSheetModel(input) {
+    const badge = resolveSaveBadge(input);
+    const lastSavedText = input.lastSavedAt ? formatSaveDateTime(input.lastSavedAt, input.now) : "まだ記録がありません";
+    let handoverText;
+    if (!input.lastExportAt) {
+      handoverText = "記録なし（まだ保存されていません）";
+    } else {
+      const days = daysSince(input.lastExportAt, input.now);
+      const when = formatSaveDateTime(input.lastExportAt, input.now);
+      const elapsed = days <= 0 ? "今日" : days === 1 ? "昨日" : `${days}日前`;
+      handoverText = `${when}（${elapsed}）`;
+    }
+    return {
+      badge,
+      lastSavedText,
+      handoverText,
+      handoverDue: badge.handoverDue,
+      generationsText: input.backupUsageText,
+      failureSteps: badge.kind === "failed" ? saveFailureSteps() : []
+    };
+  }
+
+  // ../../ts-spaces/smart-timetable/server/src/engine/annualRollover.ts
+  function isPlainObject8(v) {
+    return !!v && typeof v === "object" && !Array.isArray(v);
+  }
+  function num3(v) {
+    const n = parseInt(v, 10);
+    return Number.isFinite(n) ? n : 0;
+  }
+  function sanitizeMaxHours2(value, fallback = 24) {
+    const n = num3(value);
+    if (n <= 0)
+      return fallback;
+    return Math.min(60, n);
+  }
+  function sanitizeClassCounts(grades, fallback = {}) {
+    const out = {};
+    const source = isPlainObject8(grades) ? grades : {};
+    const base = isPlainObject8(fallback) ? fallback : {};
+    const keys = new Set([...Object.keys(base), ...Object.keys(source)]);
+    keys.forEach((g) => {
+      const raw = source[g] !== undefined ? source[g] : base[g];
+      out[g] = Math.max(0, Math.min(30, num3(raw)));
+    });
+    return out;
+  }
+  function previousHomeroomLabel(cls) {
+    const s = String(cls ?? "").trim();
+    if (!s)
+      return "";
+    const m = s.match(/^(\d+)-(\d+)$/);
+    return m ? `昨年：${m[1]}年${m[2]}組` : `昨年：${s}`;
+  }
+  function collectPreviousHomerooms(state) {
+    const out = {};
+    const teacherIds = new Set((Array.isArray(state?.teachers) ? state.teachers : []).map((t) => t.id));
+    Object.entries(state?.classAssignments || {}).forEach(([cls, cd]) => {
+      if (cd?.homeroom && teacherIds.has(cd.homeroom) && !out[cd.homeroom]) {
+        out[cd.homeroom] = cls;
+      }
+    });
+    (Array.isArray(state?.teachers) ? state.teachers : []).forEach((t) => {
+      if (t?.id && t.homeroom && !out[t.id])
+        out[t.id] = String(t.homeroom);
+    });
+    return out;
+  }
+  function listGlobalBlockSlots(state) {
+    const days = ["月", "火", "水", "木", "金"];
+    return Object.keys(state?.globalBlocks || {}).filter((k) => state.globalBlocks[k]).sort((a, b) => {
+      const [da, pa] = a.split("-");
+      const [db, pb] = b.split("-");
+      const byDay = days.indexOf(da || "") - days.indexOf(db || "");
+      return byDay !== 0 ? byDay : num3(pa) - num3(pb);
+    });
+  }
+  function planRosterAdditions(state, removeTeacherIds, additions) {
+    const warnings = [];
+    const removed = new Set(removeTeacherIds || []);
+    const remainingNames = new Set((Array.isArray(state?.teachers) ? state.teachers : []).filter((t) => !removed.has(t.id)).map((t) => normalizeRosterName(t?.name)).filter(Boolean));
+    const accepted = [];
+    const acceptedNames = new Set;
+    let homeroomIgnored = false;
+    (additions || []).forEach((add) => {
+      const name = normalizeRosterName(add?.name);
+      if (!name) {
+        warnings.push("氏名が空欄の追加行は取り込みません。");
+        return;
+      }
+      if (add?.homeroom)
+        homeroomIgnored = true;
+      if (remainingNames.has(name)) {
+        warnings.push(`「${name}」は残る教員と同名のため追加しません（同じ先生ならそのまま残してください）。`);
+        return;
+      }
+      if (acceptedNames.has(name)) {
+        warnings.push(`「${name}」が追加分の中で重複しているため、2件目以降は追加しません。`);
+        return;
+      }
+      acceptedNames.add(name);
+      accepted.push({ ...add, name });
+    });
+    if (homeroomIgnored) {
+      warnings.push("貼り付けの担任列は年度更新では反映しません。担任は未設定から始まり、ステップ6で設定します。");
+    }
+    return { additions: accepted, warnings };
+  }
+  function rosterAdditionWarnings(state, removeTeacherIds, additions) {
+    return planRosterAdditions(state, removeTeacherIds, additions).warnings;
+  }
+  function planRosterReplacement(state, rows) {
+    const warnings = [];
+    const teachers = Array.isArray(state?.teachers) ? state.teachers : [];
+    const byName = new Map;
+    teachers.forEach((t) => {
+      const key = normalizeRosterName(t?.name);
+      if (!key)
+        return;
+      if (!byName.has(key))
+        byName.set(key, []);
+      byName.get(key).push(t);
+    });
+    const rowNames = (rows || []).map((r) => normalizeRosterName(r?.name));
+    const rowNameCounts = new Map;
+    rowNames.forEach((n) => {
+      if (n)
+        rowNameCounts.set(n, (rowNameCounts.get(n) || 0) + 1);
+    });
+    const plans = [];
+    const inheritedNames = [];
+    const seenRowNames = new Set;
+    let homeroomIgnored = false;
+    (rows || []).forEach((row) => {
+      const name = normalizeRosterName(row?.name);
+      if (!name) {
+        warnings.push("氏名が空欄の行は取り込みません。");
+        return;
+      }
+      if (row?.homeroom)
+        homeroomIgnored = true;
+      if (seenRowNames.has(name)) {
+        warnings.push(`「${name}」が貼り付けの中で重複しているため、2件目以降は取り込みません。`);
+        return;
+      }
+      seenRowNames.add(name);
+      const matches = byName.get(name) || [];
+      let existing = null;
+      const duplicatedInRows = (rowNameCounts.get(name) || 0) > 1;
+      if (duplicatedInRows) {
+        warnings.push(`「${name}」は貼り付けの中で重複しているため、持ち時数上限は引き継ぎません。`);
+      }
+      if (matches.length > 1) {
+        warnings.push(`「${name}」は既存名簿に同名が複数いるため、持ち時数上限は引き継ぎません。`);
+      } else if (!duplicatedInRows && matches.length === 1 && name.length <= 2) {
+        warnings.push(`「${name}」は姓のみの可能性があるため、持ち時数上限は引き継ぎません（フルネームで書くと引き継げます）。`);
+      } else if (!duplicatedInRows && matches.length === 1) {
+        existing = matches[0];
+      } else if (matches.length !== 1) {
+        const partial = teachers.map((t) => normalizeRosterName(t?.name)).filter((n) => n && n !== name && (n.startsWith(name) || name.startsWith(n)));
+        if (partial.length > 0) {
+          warnings.push(`「${name}」は既存の「${[...new Set(partial)].join("」「")}」と一部だけ一致するため、持ち時数上限は引き継ぎません。`);
+        } else if (name.length <= 2) {
+          warnings.push(`「${name}」は姓のみの可能性があるため、持ち時数上限は引き継ぎません（フルネームで書くと引き継げます）。`);
+        }
+      }
+      const inheritMaxHours = !!existing && row?.maxHoursDefaulted === true;
+      if (existing)
+        inheritedNames.push(name);
+      plans.push({ row, name, existing, inheritMaxHours });
+    });
+    if (homeroomIgnored) {
+      warnings.push("貼り付けの担任列は年度更新では反映しません。担任は未設定から始まり、ステップ6で設定します。");
+    }
+    return { rows: plans, warnings, inheritedNames };
+  }
+  function rosterReplacementPreview(state, rows) {
+    const plan = planRosterReplacement(state, rows);
+    return {
+      warnings: plan.warnings,
+      inheritedNames: plan.inheritedNames,
+      rowCount: plan.rows.length
+    };
+  }
+  function applyAnnualRollover(state, options = {}) {
+    const warnings = [];
+    let counter = 0;
+    const nextId = options.idFactory || (() => `t_${Date.now()}_${counter++}`);
+    const keepNg = options.keepTeacherNgTimes === true;
+    const fromFiscalYear = parseFiscalYear(state?.fiscalYear);
+    const toFiscalYear = parseFiscalYear(options.fiscalYear) ?? (fromFiscalYear !== null ? fromFiscalYear + 1 : currentFiscalYear());
+    const previousHomerooms = collectPreviousHomerooms(state);
+    const hadSchedule = !!(state?.generatedSchedule || state?.patternSchedules || Array.isArray(state?.unassigned) && state.unassigned.length > 0);
+    state.fiscalYear = toFiscalYear;
+    if (options.grades) {
+      state.grades = sanitizeClassCounts(options.grades, state.grades || {});
+    }
+    const activeClasses = activeClassList(state);
+    const activeSet = new Set(activeClasses);
+    const oldTeachers = Array.isArray(state.teachers) ? state.teachers : [];
+    const teacherIdsWithNg = new Set(oldTeachers.filter((t) => isPlainObject8(t?.ngTimes) && Object.keys(t.ngTimes).length > 0 || Array.isArray(t?.workdayPattern) && t.workdayPattern.length > 0).map((t) => t.id));
+    let keptTeachers = 0;
+    let removedTeachers = 0;
+    let addedTeachers = 0;
+    const inheritedMaxHoursNames = [];
+    const prepareKeptTeacher = (t) => {
+      t.homeroom = "";
+      const prev = previousHomerooms[t.id];
+      if (prev)
+        t.previousHomeroom = prev;
+      else
+        delete t.previousHomeroom;
+      if (!keepNg) {
+        t.ngTimes = {};
+        delete t.workdayPattern;
+      } else if (!isPlainObject8(t.ngTimes)) {
+        t.ngTimes = {};
+      }
+      t.assignments = [];
+      return t;
+    };
+    const newTeacher = (name, maxHours, note) => ({
+      id: nextId(),
+      name,
+      maxHours: sanitizeMaxHours2(maxHours),
+      homeroom: "",
+      ...note ? { note } : {},
+      ngTimes: {},
+      assignments: []
+    });
+    if (Array.isArray(options.replaceRosterRows)) {
+      const plan = planRosterReplacement(state, options.replaceRosterRows);
+      warnings.push(...plan.warnings);
+      const nextTeachers = [];
+      plan.rows.forEach(({ row, name, existing, inheritMaxHours }) => {
+        if (existing) {
+          existing.name = name;
+          existing.maxHours = inheritMaxHours ? sanitizeMaxHours2(existing.maxHours) : sanitizeMaxHours2(row?.maxHours);
+          if (row?.note)
+            existing.note = row.note;
+          else
+            delete existing.note;
+          nextTeachers.push(prepareKeptTeacher(existing));
+          keptTeachers++;
+          inheritedMaxHoursNames.push(name);
+        } else {
+          nextTeachers.push(newTeacher(name, row?.maxHours, row?.note || undefined));
+          addedTeachers++;
+        }
+      });
+      const aliveIds = new Set(nextTeachers.map((t) => t.id));
+      removedTeachers = oldTeachers.filter((t) => !aliveIds.has(t.id)).length;
+      state.teachers = nextTeachers;
+    } else {
+      const removeIds = new Set(options.removeTeacherIds || []);
+      const remaining = oldTeachers.filter((t) => !removeIds.has(t.id));
+      removedTeachers = oldTeachers.length - remaining.length;
+      keptTeachers = remaining.length;
+      remaining.forEach(prepareKeptTeacher);
+      const plan = planRosterAdditions(state, [...removeIds], options.addTeachers || []);
+      warnings.push(...plan.warnings);
+      plan.additions.forEach((add) => {
+        remaining.push(newTeacher(add.name, add.maxHours, add.note));
+        addedTeachers++;
+      });
+      state.teachers = remaining;
+    }
+    const ngTimesResetTeachers = keepNg ? 0 : state.teachers.filter((t) => teacherIdsWithNg.has(t.id)).length;
+    if (!isPlainObject8(state.classAssignments))
+      state.classAssignments = {};
+    let orphanClassAssignmentsRemoved = 0;
+    Object.keys(state.classAssignments).forEach((cls) => {
+      if (!activeSet.has(cls)) {
+        delete state.classAssignments[cls];
+        orphanClassAssignmentsRemoved++;
+      }
+    });
+    let homeroomsCleared = 0;
+    let specialistAssignmentsReset = 0;
+    let fixedTimesCleared = 0;
+    activeClasses.forEach((cls) => {
+      if (!isPlainObject8(state.classAssignments[cls])) {
+        state.classAssignments[cls] = { homeroom: "", overrides: {} };
+      }
+      const cd = state.classAssignments[cls];
+      const oldHomeroom = cd.homeroom || "";
+      if (oldHomeroom)
+        homeroomsCleared++;
+      cd.homeroom = "";
+      if (!isPlainObject8(cd.overrides))
+        cd.overrides = {};
+      Object.keys(cd.overrides).forEach((subjectId) => {
+        const ovr = cd.overrides[subjectId];
+        if (!isPlainObject8(ovr)) {
+          delete cd.overrides[subjectId];
+          return;
+        }
+        fixedTimesCleared += (Array.isArray(ovr.fixedTimes) ? ovr.fixedTimes : []).filter(Boolean).length;
+        const wasSpecialist = ovr.assignedVia === SPECIALIST_PRESET_MARKER || !!ovr.teacherId && ovr.teacherId !== oldHomeroom || Array.isArray(ovr.allocations) && ovr.allocations.some((a) => a?.teacherId && a.teacherId !== oldHomeroom);
+        const next = {};
+        if (ovr.room)
+          next.room = ovr.room;
+        if (wasSpecialist) {
+          next.assignedVia = SPECIALIST_PRESET_MARKER;
+          specialistAssignmentsReset++;
+        }
+        if (Object.keys(next).length > 0)
+          cd.overrides[subjectId] = next;
+        else
+          delete cd.overrides[subjectId];
+      });
+    });
+    let orphanSpecialTargetsRemoved = 0;
+    let specialBlocksRemoved = 0;
+    let specialBlockTeachersCleared = 0;
+    const blocks = Array.isArray(state.specialBlocks) ? state.specialBlocks : [];
+    state.specialBlocks = blocks.filter((b) => {
+      if (!isPlainObject8(b))
+        return false;
+      const targets = Array.isArray(b.targets) ? b.targets : [];
+      const keptTargets = targets.filter((cls) => activeSet.has(cls));
+      orphanSpecialTargetsRemoved += targets.length - keptTargets.length;
+      if (keptTargets.length === 0) {
+        specialBlocksRemoved++;
+        return false;
+      }
+      b.targets = keptTargets;
+      fixedTimesCleared += (Array.isArray(b.fixedTimes) ? b.fixedTimes : []).filter(Boolean).length;
+      b.fixedTimes = [];
+      specialBlockTeachersCleared += Array.isArray(b.teachers) ? b.teachers.length : 0;
+      b.teachers = [];
+      return true;
+    });
+    state.generatedSchedule = null;
+    state.patternSchedules = null;
+    state.unassigned = [];
+    delete state.provisionalResult;
+    state.scoreCard = null;
+    state.reportDetails = {};
+    state.best = {
+      unassignedCount: 9999,
+      schedule: null,
+      unassigned: null,
+      scoreCard: null,
+      reportDetails: null
+    };
+    if (isPlainObject8(state.marathon)) {
+      state.marathon = { active: false, target: 0, maxGen: 10, currentGen: 1, relaxRules: false };
+    }
+    state.scheduleHistory = [];
+    state.historyIndex = -1;
+    state.subjectsUndoStack = [];
+    state.rulesUndoStack = [];
+    state.movingLesson = null;
+    state.stitchTargetId = null;
+    state.stitchMode = false;
+    state.splitMode = false;
+    state.paintLockMode = false;
+    state.birdEyeMode = false;
+    state.violations = {};
+    state.conflictingIds = [];
+    state.selectedTeacherId = state.teachers[0]?.id ?? null;
+    state.editingTeacherId = null;
+    state.editingTeacherLimitId = null;
+    state.openTeacherLoadId = null;
+    state.openSpecialEdits = {};
+    state.specialBuilder = {
+      type: "joint",
+      subjectId: state.subjects?.[0]?.id || "",
+      hours: 1,
+      room: "通常教室",
+      targets: [],
+      teachers: []
+    };
+    state.spotlightSub = "";
+    state.spotlightTea = "";
+    state.spotlightTeas = ["", "", "", ""];
+    const config = normalizeWeekPatterns(state.weekPatterns);
+    state.weekPatterns = config;
+    const anchorReviewNeeded = config.mode === "multi";
+    if (anchorReviewNeeded)
+      state.weekPatternAnchorsNeedReview = true;
+    else
+      delete state.weekPatternAnchorsNeedReview;
+    state.initialized = true;
+    if (state.teachers.length === 0) {
+      warnings.push("教員が0名です。ステップ4で名簿を登録してください。");
+    }
+    if (activeClasses.length === 0) {
+      warnings.push("対象クラスが0件です。ステップ1でクラス数を設定してください。");
+    }
+    return {
+      fromFiscalYear,
+      toFiscalYear,
+      keptTeachers,
+      removedTeachers,
+      addedTeachers,
+      inheritedMaxHoursNames,
+      homeroomsCleared,
+      specialistAssignmentsReset,
+      fixedTimesCleared,
+      ngTimesResetTeachers,
+      orphanClassAssignmentsRemoved,
+      orphanSpecialTargetsRemoved,
+      specialBlocksRemoved,
+      specialBlockTeachersCleared,
+      hadSchedule,
+      anchorReviewNeeded,
+      globalBlockCount: listGlobalBlockSlots(state).length,
+      activeClassCount: activeClasses.length,
       warnings
     };
   }
@@ -3492,6 +4185,14 @@
       localStorage.setItem(STORAGE_KEY_LAST_EXPORT, new Date().toISOString());
     } catch (e) {}
     hideBackupNotice();
+    updateSaveBadge();
+  }
+  function readLastExportAt() {
+    try {
+      return parseStoredDate(localStorage.getItem(STORAGE_KEY_LAST_EXPORT));
+    } catch (e) {
+      return null;
+    }
   }
   function dismissBackupNotice() {
     try {
@@ -3503,17 +4204,11 @@
     try {
       if (localStorage.getItem(STORAGE_KEY_BACKUP_NOTICE_DISMISSED) === localDateKey(new Date))
         return;
-      const raw = localStorage.getItem(STORAGE_KEY_LAST_EXPORT);
-      const last = raw ? Date.parse(raw) : NaN;
-      let msg;
-      if (!isFinite(last)) {
-        msg = "まだ引き継ぎファイルが保存されていません。引き継ぎ用データ保存をおすすめします";
-      } else {
-        const days = Math.floor((Date.now() - last) / 86400000);
-        if (days < 7)
-          return;
-        msg = `前回の引き継ぎファイル保存から${days}日経っています。引き継ぎ用データ保存をおすすめします`;
-      }
+      const lastExportAt = readLastExportAt();
+      const now = new Date;
+      if (!isHandoverDue(lastExportAt, now))
+        return;
+      const msg = !lastExportAt ? "まだ引き継ぎファイルが保存されていません。引き継ぎ用データ保存をおすすめします" : `前回の引き継ぎファイル保存から${daysSince(lastExportAt, now)}日経っています。引き継ぎ用データ保存をおすすめします`;
       hideBackupNotice();
       const bar = document.createElement("div");
       bar.id = "backup-notice";
@@ -3545,66 +4240,180 @@
   var preserveCorruptDraft = false;
   var lastSavedAt = null;
   try {
-    const rawSavedAt = localStorage.getItem(STORAGE_KEY_LAST_SAVED_AT);
-    const parsedSavedAt = rawSavedAt ? Date.parse(rawSavedAt) : NaN;
-    if (isFinite(parsedSavedAt))
-      lastSavedAt = new Date(parsedSavedAt);
+    lastSavedAt = parseStoredDate(localStorage.getItem(STORAGE_KEY_LAST_SAVED_AT));
   } catch (e) {}
-  function formatSavedAt(d) {
-    if (!d)
-      return "";
-    const pad = (n) => String(n).padStart(2, "0");
-    return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  var saveBadgeSaving = false;
+  var saveBadgeTimer = null;
+  var lastSavedDraftJson = null;
+  var saveFailureBannerDismissed = false;
+  function currentSaveBadge() {
+    return resolveSaveBadge({
+      autoSaveFailed,
+      preserveCorruptDraft,
+      saving: saveBadgeSaving,
+      lastExportAt: readLastExportAt(),
+      now: new Date
+    });
   }
-  function saveStatusLabel() {
-    if (preserveCorruptDraft || autoSaveFailed)
-      return "⚠️ 自動保存できていません・履歴";
-    if (lastSavedAt)
-      return `✓ 保存済み ${formatSavedAt(lastSavedAt)}・履歴`;
-    return "保存状態・履歴";
+  function saveBadgeDotHtml(badge) {
+    const color = badge.dot === "red" ? "bg-white" : badge.dot === "yellow" ? "bg-amber-400" : badge.dot === "saving" ? "bg-slate-400 animate-pulse" : "bg-emerald-500";
+    return `<span aria-hidden="true" class="w-2 h-2 rounded-full shrink-0 ${color}"></span>`;
+  }
+  function saveBadgeInnerHtml(badge) {
+    const note = badge.kind === "handover-due" ? '<span class="sr-only">（引き継ぎ用データ保存をおすすめします）</span>' : "";
+    return `${saveBadgeDotHtml(badge)}<span>${esc(badge.label)}</span>${note}`;
+  }
+  function saveBadgeButtonClass(badge) {
+    const base = "min-w-[84px] px-2.5 py-1.5 rounded-lg shadow-sm text-[11px] font-black border transition-[background-color,color,border-color,scale] duration-150 ease-out enabled:active:scale-[0.96] flex items-center justify-center gap-1.5";
+    if (badge.kind === "failed")
+      return `${base} bg-rose-600 hover:bg-rose-700 text-white border-rose-700`;
+    if (badge.kind === "handover-due")
+      return `${base} bg-amber-50 dark:bg-amber-900/40 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-slate-700 dark:text-amber-100 border-amber-300 dark:border-amber-700`;
+    return `${base} bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700`;
+  }
+  function saveBadgeButtonHtml() {
+    const badge = currentSaveBadge();
+    const desc = esc(saveBadgeDescription(badge));
+    return `<button id="save-status-badge" onclick="actions.openBackupHistory()" aria-label="${desc}" title="${desc}" class="${saveBadgeButtonClass(badge)}">${saveBadgeInnerHtml(badge)}</button>`;
+  }
+  function updateSaveBadge() {
+    const badge = currentSaveBadge();
+    const el = document.getElementById("save-status-badge");
+    if (el) {
+      el.className = saveBadgeButtonClass(badge);
+      el.innerHTML = saveBadgeInnerHtml(badge);
+      const desc = saveBadgeDescription(badge);
+      el.setAttribute("aria-label", desc);
+      el.title = desc;
+    }
+    syncSaveFailureBanner(badge);
+  }
+  function scheduleSaveBadgeSettle() {
+    if (saveBadgeTimer)
+      clearTimeout(saveBadgeTimer);
+    saveBadgeTimer = setTimeout(() => {
+      saveBadgeTimer = null;
+      saveBadgeSaving = false;
+      updateSaveBadge();
+    }, 500);
+  }
+  function syncSaveFailureBanner(badge) {
+    const existing = document.getElementById("save-failure-banner");
+    if (badge.kind !== "failed") {
+      saveFailureBannerDismissed = false;
+      if (existing)
+        existing.remove();
+      return;
+    }
+    if (existing || saveFailureBannerDismissed)
+      return;
+    hideBackupNotice();
+    const bar = document.createElement("div");
+    bar.id = "save-failure-banner";
+    bar.setAttribute("role", "alert");
+    bar.className = "fixed bottom-24 left-1/2 -translate-x-1/2 z-[145] w-[92%] max-w-xl bg-rose-50 dark:bg-rose-950/95 border border-rose-300 dark:border-rose-800 text-rose-900 dark:text-rose-100 rounded-2xl shadow-xl px-4 py-3 flex flex-col gap-2.5 transition-opacity duration-200 ease-out opacity-0";
+    const head = document.createElement("div");
+    head.className = "flex items-start gap-2";
+    const text = document.createElement("p");
+    text.className = "flex-1 text-xs font-bold leading-snug";
+    text.innerHTML = '<span class="font-black">⚠️ 自動保存できていません</span>（保存容量不足の可能性があります）。次の順で対処してください。';
+    const closeBtn = document.createElement("button");
+    closeBtn.textContent = "✕";
+    closeBtn.setAttribute("aria-label", "保存失敗の案内を閉じる");
+    closeBtn.className = "shrink-0 px-1.5 py-1 text-rose-700 dark:text-rose-200 font-bold hover:bg-rose-100 dark:hover:bg-rose-900 rounded-lg transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]";
+    closeBtn.addEventListener("click", () => {
+      saveFailureBannerDismissed = true;
+      bar.remove();
+    });
+    head.appendChild(text);
+    head.appendChild(closeBtn);
+    const steps = document.createElement("div");
+    steps.className = "flex flex-wrap gap-2";
+    const saveBtn = document.createElement("button");
+    saveBtn.textContent = "1. 引き継ぎファイルを保存";
+    saveBtn.className = "px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]";
+    saveBtn.addEventListener("click", () => {
+      if (window.actions && window.actions.startExportData)
+        window.actions.startExportData();
+    });
+    const deleteBtn = document.createElement("button");
+    deleteBtn.textContent = "2. 最も古い自動バックアップを削除";
+    deleteBtn.className = "px-3 py-2 bg-white dark:bg-rose-900/60 hover:bg-rose-100 dark:hover:bg-rose-900 text-rose-800 dark:text-rose-100 border border-rose-300 dark:border-rose-700 rounded-xl text-xs font-black shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]";
+    deleteBtn.addEventListener("click", () => {
+      if (window.actions && window.actions.deleteOldestBackupGeneration)
+        window.actions.deleteOldestBackupGeneration();
+    });
+    steps.appendChild(saveBtn);
+    steps.appendChild(deleteBtn);
+    bar.appendChild(head);
+    bar.appendChild(steps);
+    document.body.appendChild(bar);
+    requestAnimationFrame(() => bar.classList.remove("opacity-0"));
   }
   function autoSaveDraft() {
-    if (preserveCorruptDraft)
+    if (preserveCorruptDraft) {
+      saveBadgeSaving = false;
+      updateSaveBadge();
       return false;
-    try {
-      localStorage.setItem(STORAGE_KEY_DRAFT, JSON.stringify(serializeState(state)));
+    }
+    const json = JSON.stringify(serializeState(state));
+    const changed = json !== lastSavedDraftJson;
+    if (changed) {
+      saveBadgeSaving = true;
+      updateSaveBadge();
+    }
+    const succeed = () => {
       autoSaveFailed = false;
+      lastSavedDraftJson = json;
       lastSavedAt = new Date;
       try {
         localStorage.setItem(STORAGE_KEY_LAST_SAVED_AT, lastSavedAt.toISOString());
       } catch (e) {}
-      const statusEl = document.getElementById("save-status-label");
-      if (statusEl)
-        statusEl.textContent = saveStatusLabel();
+      if (changed)
+        scheduleSaveBadgeSettle();
+      else {
+        saveBadgeSaving = false;
+        updateSaveBadge();
+      }
       return true;
+    };
+    try {
+      localStorage.setItem(STORAGE_KEY_DRAFT, json);
+      return succeed();
     } catch (e) {
       if (isStorageQuotaError(e)) {
         let generations = readBackupGenerations();
         while (generations.length > 0) {
-          generations = generations.slice(0, -1);
+          let prunable = -1;
+          for (let i = generations.length - 1;i >= 0; i--) {
+            if (!generations[i].protected) {
+              prunable = i;
+              break;
+            }
+          }
+          if (prunable < 0)
+            break;
+          generations = generations.filter((_, i) => i !== prunable);
           try {
             if (generations.length > 0) {
               localStorage.setItem(STORAGE_KEY_BACKUP_GENERATIONS, JSON.stringify(generations));
             } else {
               localStorage.removeItem(STORAGE_KEY_BACKUP_GENERATIONS);
             }
-            localStorage.setItem(STORAGE_KEY_DRAFT, JSON.stringify(serializeState(state)));
-            autoSaveFailed = false;
-            lastSavedAt = new Date;
-            const statusEl = document.getElementById("save-status-label");
-            if (statusEl)
-              statusEl.textContent = saveStatusLabel();
-            return true;
+            localStorage.setItem(STORAGE_KEY_DRAFT, json);
+            return succeed();
           } catch (retryError) {
             if (!isStorageQuotaError(retryError))
               break;
           }
         }
       }
+      saveBadgeSaving = false;
       if (!autoSaveFailed) {
         autoSaveFailed = true;
         showToast("自動保存に失敗しました（保存容量不足の可能性があります）。引き継ぎ用データ保存でバックアップしてください", "error");
       }
+      updateSaveBadge();
       return false;
     }
   }
@@ -3615,12 +4424,13 @@
       return [];
     }
   }
-  function stashBackupGenerationDetailed(reason) {
+  function stashBackupGenerationDetailed(reason, options) {
     const entry = {
       id: "bg_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
       savedAt: new Date().toISOString(),
       reason,
-      data: serializeState(state)
+      data: serializeState(state),
+      ...options?.protected ? { protected: true } : {}
     };
     const write = () => writeBackupGenerationsWithPruning((value) => localStorage.setItem(STORAGE_KEY_BACKUP_GENERATIONS, value), readBackupGenerations(), entry);
     let result = write();
@@ -3632,9 +4442,9 @@
     }
     return result;
   }
-  function stashBackupGeneration(reason) {
+  function stashBackupGeneration(reason, options) {
     try {
-      return stashBackupGenerationDetailed(reason).ok;
+      return stashBackupGenerationDetailed(reason, options).ok;
     } catch (e) {
       return false;
     }
@@ -3655,7 +4465,7 @@
       return "時間割データの形式ではありません";
     }
     const has = (k) => Object.prototype.hasOwnProperty.call(parsed, k) && parsed[k] !== undefined;
-    const arrayKeys = ["teachers", "subjects", "rooms", "specialBlocks", "unassigned"];
+    const arrayKeys = ["teachers", "subjects", "rooms", "specialBlocks", "unassigned", "inquiries"];
     for (const k of arrayKeys) {
       if (has(k) && !Array.isArray(parsed[k]))
         return "時間割データの形式が正しくありません";
@@ -3719,7 +4529,7 @@
     { id: "pkg2", title: "【教員配慮設定】", desc: "学年会議などの予定同期", items: [{ key: "homeroomOnlyTimes", type: "array", fields: ["target", "exclude", "day", "period"], format: "", title: "担任授業固定枠(専科ブロック)", desc: "", tip: "" }, { key: "avoidSpecialistTimes", type: "array", fields: ["day", "period"], format: "", title: "専科回避指定枠", desc: "", tip: "" }, { key: "homeroomBufferSubjects", type: "array", fields: ["target", "exclude", "subject"], format: "", title: "担任裁量バッファ", desc: "", tip: "" }] },
     { id: "pkg3", title: "【児童配慮設定】", desc: "集中度に合わせた教科配置", items: [{ key: "amPrioritySubjects", type: "array", fields: ["target", "exclude", "subject"], format: "", title: "午前に優先配置", desc: "", tip: "" }, { key: "lastPeriodSubjects", type: "array", fields: ["target", "exclude", "subject"], format: "", title: "最終コマに優先配置", desc: "", tip: "" }, { key: "avoidSpecificTimes", type: "array", fields: ["target", "exclude", "subject", "day", "period"], format: "", title: "特定の時間帯回避", desc: "", tip: "" }] }
   ];
-  var state = { dataVersion: 2, initialized: false, weekPatterns: { mode: "single", patterns: [{ id: "pattern-1", name: "通常週" }], rotation: ["pattern-1"], anchors: { termStart: "pattern-1", afterSummer: "pattern-1", afterWinter: "pattern-1" } }, currentStep: 1, grades: { ...DEFAULT_CLASS_COUNTS }, periods: {}, rooms: [], subjects: [], teachers: [], globalBlocks: {}, specialBlocks: [], classAssignments: {}, advancedRules: { priorities: {} }, ruleEditor: {}, openPkgs: {}, generatedSchedule: null, patternSchedules: null, activePatternId: "pattern-1", unassigned: [], reportDetails: {}, scoreCard: null, dashTab: "matrix", matrixAxis: "class", dashView: "class", dashFilter: "", marathon: { active: false, target: 0, maxGen: 10, currentGen: 1, relaxRules: false }, best: { unassignedCount: 9999, schedule: null, unassigned: null, scoreCard: null, reportDetails: null }, selectedTeacherId: null, editingTeacherId: null, editingSubjectId: null, editingTeacherLimitId: null, specialBuilder: { type: "joint", subjectId: "", hours: 1, room: "通常教室", targets: [], teachers: [] }, openSpecialEdits: {}, subjectsUndoStack: [], rulesUndoStack: [], birdEyeMode: false, spotlightSub: "", spotlightTea: "", spotlightTeas: ["", "", "", ""], movingLesson: null, violations: {}, conflictingIds: [], activeViolationNode: null, scheduleHistory: [], historyIndex: -1, openTeacherLoadId: null, paintLockMode: false, stitchMode: false, stitchTargetId: null, splitMode: false };
+  var state = { dataVersion: 2, initialized: false, fiscalYear: currentFiscalYear(), inquiries: [], weekPatterns: { mode: "single", patterns: [{ id: "pattern-1", name: "通常週" }], rotation: ["pattern-1"], anchors: { termStart: "pattern-1", afterSummer: "pattern-1", afterWinter: "pattern-1" } }, currentStep: 1, grades: { ...DEFAULT_CLASS_COUNTS }, periods: {}, rooms: [], subjects: [], teachers: [], globalBlocks: {}, specialBlocks: [], classAssignments: {}, advancedRules: { priorities: {} }, ruleEditor: {}, openPkgs: {}, generatedSchedule: null, patternSchedules: null, activePatternId: "pattern-1", unassigned: [], reportDetails: {}, scoreCard: null, dashTab: "matrix", matrixAxis: "class", dashView: "class", dashFilter: "", marathon: { active: false, target: 0, maxGen: 10, currentGen: 1, relaxRules: false }, best: { unassignedCount: 9999, schedule: null, unassigned: null, scoreCard: null, reportDetails: null }, selectedTeacherId: null, editingTeacherId: null, editingSubjectId: null, editingTeacherLimitId: null, specialBuilder: { type: "joint", subjectId: "", hours: 1, room: "通常教室", targets: [], teachers: [] }, openSpecialEdits: {}, subjectsUndoStack: [], rulesUndoStack: [], birdEyeMode: false, spotlightSub: "", spotlightTea: "", spotlightTeas: ["", "", "", ""], movingLesson: null, violations: {}, conflictingIds: [], activeViolationNode: null, scheduleHistory: [], historyIndex: -1, openTeacherLoadId: null, paintLockMode: false, stitchMode: false, stitchTargetId: null, splitMode: false };
   var INITIAL_STATE_SNAPSHOT = deepClone4(state);
   var slotsData = Array(10).fill(null);
   var rosterPasteDraft = "";
@@ -3727,6 +4537,11 @@
   var rosterImportMode = "overwrite";
   var rosterColumnRoles = null;
   var rosterMatchedAction = "update";
+  var annualRolloverDraft = null;
+  var inquiryDraft = { name: "", message: "" };
+  var inquiryErrors = {};
+  var inquiryNotice = "";
+  var pendingDeleteInquiryId = null;
   var bulkAssignGrades = [];
   var bulkAssignSubjectIds = [];
   var bulkAssignTeacherId = "";
@@ -3889,6 +4704,8 @@
   function forceInitState() {
     state.dataVersion = 2;
     state.initialized = state.initialized === false ? false : true;
+    ensureFiscalYear(state);
+    ensureInquiries(state);
     state.weekPatterns = normalizeWeekPatterns(state.weekPatterns);
     if (!state.periods)
       state.periods = {};
@@ -4156,7 +4973,7 @@
   }
   function buildHokyoLinkData() {
     ensurePatternBoard();
-    return buildHokyoLinkDataFromState(state, { appVersion: "17.9.0" });
+    return buildHokyoLinkDataFromState(state, { appVersion: "17.10.0" });
   }
   function findLessonById(id) {
     if (state.generatedSchedule) {
@@ -4492,8 +5309,14 @@
         </div>
     </div>`;
   }
+  function updateFiscalYearBadge() {
+    const el = document.getElementById("step-fiscal-year");
+    if (el)
+      el.textContent = formatFiscalYear(state.fiscalYear);
+  }
   function render() {
     saveUIState();
+    updateFiscalYearBadge();
     autoSaveDraft();
     if (shouldShowEntryScreen(state, { preserveExistingData: preserveCorruptDraft })) {
       const hU = document.getElementById("step-header-utils");
@@ -4522,7 +5345,7 @@
         <button onclick="actions.toggleDarkMode()" class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"><svg class="w-4 h-4 hidden dark:block text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"></path></svg><svg class="w-4 h-4 block dark:hidden text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path></svg></button>
         
         <div class="flex gap-1.5 flex-wrap justify-end">
-            <button onclick="actions.openBackupHistory()" aria-label="保存状態と自動バックアップ履歴" title="保存状態と自動バックアップ履歴" class="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-lg shadow-sm text-[10px] font-black transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96] flex items-center gap-1"><span id="save-status-label">${esc(saveStatusLabel())}</span></button>
+            ${saveBadgeButtonHtml()}
             <button onclick="actions.openSlotModal('save')" class="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg shadow-sm text-[10px] font-black transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96] flex items-center gap-1 border border-blue-700">\uD83D\uDCBE セーブ</button>
             <button onclick="actions.openSlotModal('load')" class="px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg shadow-sm text-[10px] font-black transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96] flex items-center gap-1">\uD83D\uDCC2 ロード</button>
             <button onclick="actions.startExportData()" title="アプリへ再読込できる引き継ぎファイル（JSON）を保存します" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-sm text-[10px] font-black transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96] flex items-center gap-1 border border-emerald-700">\uD83D\uDCBE 引き継ぎ用データ保存</button>
@@ -4530,7 +5353,7 @@
             <button onclick="actions.openExportModal()" title="クラス別・教員別・特別教室別の印刷用Excelを出力します（表示・印刷専用）" class="px-2.5 py-1.5 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 rounded-lg shadow-sm text-[10px] font-black transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96] flex items-center gap-1">\uD83D\uDDA8️ 印刷用Excel出力</button>
             <button onclick="actions.openImportSSModal()" class="px-2.5 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg shadow-sm text-[10px] font-black transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96] flex items-center gap-1 border border-teal-700">\uD83D\uDCCA スプシ同期</button>
             <button onclick="actions.openHokyoExportModal()" class="px-2.5 py-1.5 bg-[var(--accent)] text-[var(--on-accent)] rounded-lg shadow-sm text-[10px] font-black transition-[opacity,scale] duration-150 ease-out enabled:active:scale-[0.96] hover:opacity-90 flex items-center gap-1">\uD83D\uDD17 補教連携</button>
-            <button onclick="actions.openAppMenu()" aria-label="メニューを開く" title="引き継ぎ読み込み・新規やり直し" class="px-2.5 py-1.5 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 rounded-lg shadow-sm text-[10px] font-black transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96] flex items-center gap-1">☰ メニュー</button>
+            <button onclick="actions.openAppMenu()" aria-label="メニューを開く" title="年度更新・引き継ぎ読み込み・新規やり直し" class="px-2.5 py-1.5 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 rounded-lg shadow-sm text-[10px] font-black transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96] flex items-center gap-1">☰ メニュー</button>
         </div>
     `;
     document.getElementById("step-title").innerText = stepTitles[state.currentStep - 1] || "";
@@ -4784,6 +5607,9 @@
       h += `<div class="text-[11px] font-black text-slate-500 dark:text-slate-400 mb-1.5">回転順序</div>`;
       h += `<div class="flex flex-wrap items-center gap-1.5">${config.rotation.map((id, i) => `${i ? '<span class="text-slate-400 font-black text-xs">→</span>' : ""}<span class="text-[11px] font-black bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-full px-2.5 py-1 dark:text-slate-100">${esc(weekPatternName(config, id))}</span>`).join("")}<span class="text-[10px] font-bold text-slate-400">の繰り返し</span></div>`;
       h += `<div class="grid grid-cols-3 gap-2 mt-3">${WEEK_PATTERN_ANCHORS.map((a) => `<label class="block"><span class="block text-[11px] font-black text-slate-500 dark:text-slate-400 mb-1">${esc(a.label)}の開始</span><select aria-label="${esc(a.label)}の開始パターン" onchange="actions.setWeekPatternAnchor('${a.key}',this.value)" class="w-full p-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-xl text-xs font-black outline-none focus:border-blue-500 dark:text-slate-100">${config.patterns.map((p) => `<option value="${esc(p.id)}" ${config.anchors[a.key] === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>`).join("")}</div>`;
+      if (state.weekPatternAnchorsNeedReview) {
+        h += `<div class="mt-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-2xl p-3 flex flex-wrap items-center gap-3"><p class="flex-1 min-w-[220px] text-xs font-bold text-amber-900 dark:text-amber-100 leading-relaxed">年度更新後のため、回転アンカー（学期始め・夏休み明け・冬休み明けの開始パターン）が未確認です。暦に合わせて開始パターンを確認してください。</p><button onclick="actions.confirmWeekPatternAnchors()" class="shrink-0 text-xs font-black bg-amber-500 hover:bg-amber-600 text-white px-3.5 py-2.5 rounded-xl shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">確認済みにする</button></div>`;
+      }
       if (editing) {
         h += `<div class="mt-3 border-t border-slate-200 dark:border-slate-800 pt-3">`;
         h += `<div class="text-[11px] font-black text-slate-500 dark:text-slate-400 mb-1.5">パターン名（2〜4件）</div>`;
@@ -4876,7 +5702,47 @@
       return `<td class="p-0"><button type="button" onclick="${actStr.replace("__KEY__", k)}" aria-label="${esc(cellLabel)}" aria-pressed="${!!(gl || ng && ng !== "other")}" class="${esc(cls)}">${gl ? "■" : ng === "other" ? "・" : ng ? "✕" : "〇"}</button></td>`;
     }).join("")}</tr>`).join("")}</tbody></table>${caption}</div>`;
   }
-  window.viewStep1 = () => `<div class="flex flex-col gap-4 min-h-full">${elementaryPresetCardHtml()}${weekPatternCardHtml()}<div class="bg-white dark:bg-slate-800/50 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 shadow-sm"><h3 class="font-black text-sm mb-1 dark:text-slate-200">学級数</h3><p class="text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-3">0クラスにした学年は、担当設定・生成・出力の対象から外れます。設定済みの担任・担当は消えず、クラス数を戻すと復活します。</p><div class="grid grid-cols-3 md:grid-cols-6 gap-3">${GRADES.map((g) => `<div class="bg-slate-50 dark:bg-slate-900 p-2 rounded-xl border dark:border-slate-800 flex flex-col items-center"><span class="text-slate-500 text-xs font-bold">${g}年</span><div class="flex items-center gap-1 mt-1"><button onclick="actions.updateGrade(${g},-1)" aria-label="${g}年のクラス数を減らす" class="w-6 h-6 rounded bg-white dark:bg-slate-800 border shadow-sm font-black text-slate-500">-</button><input id="gr-${g}" type="number" min="0" aria-label="${g}年のクラス数" value="${esc(state.grades?.[g] ?? 1)}" onblur="actions.setGrade(${g},this.value)" class="w-8 text-lg font-black text-blue-600 text-center bg-transparent outline-none appearance-none"><button onclick="actions.updateGrade(${g},1)" aria-label="${g}年のクラス数を増やす" class="w-6 h-6 rounded bg-white dark:bg-slate-800 border shadow-sm font-black text-slate-500">+</button></div></div>`).join("")}</div></div><div class="bg-white dark:bg-slate-800/50 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 shadow-sm"><div class="flex flex-wrap items-center gap-2 mb-3"><h3 class="font-black text-sm dark:text-slate-200 mr-auto">日ごとのコマ数</h3><button onclick="actions.openPeriodPatternModal('standard')" class="text-[11px] font-black bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-xl shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">標準の型を入れる</button><button onclick="actions.openPeriodPatternModal('copy')" class="text-[11px] font-black bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 px-3 py-2 rounded-xl shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">コマ数をコピー</button></div><div id="step1-pd-scroll" class="overflow-x-auto custom-scrollbar"><table class="w-full text-xs text-center border-collapse min-w-[500px]"><thead><tr><th class="p-2 border-b dark:border-slate-700">学年</th>${DAYS3.map((d) => `<th class="p-2 border-b dark:border-slate-700 font-black">${d}曜</th>`).join("")}</tr></thead><tbody>${GRADES.map((g) => `<tr><td class="p-2 font-bold border-b dark:border-slate-700 dark:text-slate-300">${g}年</td>${DAYS3.map((d) => `<td class="p-2 border-b dark:border-slate-700"><div class="flex items-center justify-center gap-1"><button onclick="actions.updatePeriod(${g},'${d}',-1)" class="w-5 h-5 bg-slate-100 dark:bg-slate-700 border rounded font-black text-slate-500">-</button><input id="pd-${g}-${d}" type="number" value="${esc(state.periods?.[g]?.[d] || 0)}" onblur="actions.setPeriod(${g},'${d}',this.value)" class="w-6 text-center font-black text-blue-600 bg-transparent outline-none appearance-none"><button onclick="actions.updatePeriod(${g},'${d}',1)" class="w-5 h-5 bg-slate-100 dark:bg-slate-700 border rounded font-black text-slate-500">+</button></div></td>`).join("")}</tr>`).join("")}</tbody></table></div></div></div>`;
+  function inquiryCardHtml() {
+    const items = listInquiries(state);
+    const errCls = "text-[11px] font-bold text-rose-600 dark:text-rose-300 leading-relaxed mt-1";
+    const inputCls = (hasErr) => `w-full px-3 py-2.5 text-sm font-bold text-slate-800 dark:text-slate-100 bg-slate-50 dark:bg-slate-900 border ${hasErr ? "border-rose-400 dark:border-rose-600" : "border-slate-300 dark:border-slate-600"} rounded-xl outline-none focus:border-blue-500 focus:bg-white dark:focus:bg-slate-900 transition-[background-color,border-color] duration-150 ease-out`;
+    const itemHtml = (item) => {
+      const confirming = pendingDeleteInquiryId === item.id;
+      const deleteArea = confirming ? `<span class="flex items-center gap-1.5 shrink-0"><span class="text-[11px] font-black text-rose-600 dark:text-rose-300">削除しますか？</span><button type="button" onclick="actions.deleteInquiry('${escJs(item.id)}')" class="px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[11px] font-black shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">削除する</button><button type="button" onclick="actions.cancelDeleteInquiry()" class="px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 rounded-lg text-[11px] font-black transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">やめる</button></span>` : `<button type="button" onclick="actions.confirmDeleteInquiry('${escJs(item.id)}')" aria-label="${esc(item.name)}さんのお問い合わせを削除" class="shrink-0 px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-300 hover:text-rose-600 hover:border-rose-300 dark:hover:text-rose-300 dark:hover:border-rose-700 rounded-lg text-[11px] font-black transition-[background-color,border-color,color,scale] duration-150 ease-out enabled:active:scale-[0.96]">削除</button>`;
+      return `<div class="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3"><div class="flex items-start gap-2"><p class="flex-1 min-w-0 text-xs font-black text-slate-800 dark:text-slate-100 break-words">${esc(item.name)}<span class="ml-2 text-[10px] font-bold text-slate-400 dark:text-slate-500 whitespace-nowrap">${esc(formatInquiryDate(item.createdAt))}</span></p>${deleteArea}</div><p class="text-xs font-bold text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap break-words mt-1.5">${esc(item.message)}</p></div>`;
+    };
+    return `<section aria-label="お問い合わせ" class="bg-white dark:bg-slate-800/50 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 shadow-sm">
+        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h3 class="font-black text-sm dark:text-slate-200">✉️ お問い合わせ</h3>
+            <p class="text-[11px] font-bold text-slate-500 dark:text-slate-400 leading-relaxed">不具合の報告・ご要望・質問はこちらへ。送信内容は外部へ送らず、この端末内に保存されます（引き継ぎ用データにも含まれます）。</p>
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-3">
+            <form onsubmit="event.preventDefault();actions.submitInquiry();" novalidate>
+                <label for="inquiry-name" class="block text-[11px] font-black text-slate-500 dark:text-slate-400 mb-1">お名前</label>
+                <input id="inquiry-name" type="text" maxlength="${INQUIRY_NAME_MAX}" autocomplete="name" placeholder="例：佐藤" value="${esc(inquiryDraft.name)}" oninput="actions.updateInquiryDraft('name',this.value)" aria-invalid="${!!inquiryErrors.name}" class="${inputCls(!!inquiryErrors.name)}">
+                ${inquiryErrors.name ? `<p id="inquiry-name-error" role="alert" class="${errCls}">${esc(inquiryErrors.name)}</p>` : ""}
+                <label for="inquiry-message" class="block text-[11px] font-black text-slate-500 dark:text-slate-400 mt-3 mb-1">お問い合わせ内容<span class="ml-1.5 font-bold text-slate-400 dark:text-slate-500">（${INQUIRY_MESSAGE_MAX}文字以内）</span></label>
+                <textarea id="inquiry-message" rows="3" maxlength="${INQUIRY_MESSAGE_MAX}" placeholder="気づいたこと・困っていること・要望を書いてください" oninput="actions.updateInquiryDraft('message',this.value)" aria-invalid="${!!inquiryErrors.message}" class="${inputCls(!!inquiryErrors.message)} resize-y min-h-[76px] leading-relaxed">${esc(inquiryDraft.message)}</textarea>
+                ${inquiryErrors.message ? `<p id="inquiry-message-error" role="alert" class="${errCls}">${esc(inquiryErrors.message)}</p>` : ""}
+                ${inquiryErrors.form ? `<p role="alert" class="${errCls} mt-2">${esc(inquiryErrors.form)}</p>` : ""}
+                <div class="flex flex-wrap items-center gap-3 mt-3">
+                    <button type="submit" class="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-black shadow-md transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">送信する</button>
+                    ${inquiryNotice ? `<p role="status" class="text-xs font-black text-emerald-700 dark:text-emerald-300">✓ ${esc(inquiryNotice)}</p>` : ""}
+                </div>
+            </form>
+            <div class="min-w-0">
+                <h4 class="text-[11px] font-black text-slate-500 dark:text-slate-400 mb-1.5">送信済みのお問い合わせ（${items.length}件）</h4>
+                ${items.length === 0 ? `<p class="text-xs font-bold text-slate-400 dark:text-slate-500 leading-relaxed bg-slate-50 dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl p-3">まだお問い合わせはありません。送信するとここに表示されます。</p>` : `<div id="inquiry-list-scroll" class="space-y-2 max-h-[320px] overflow-y-auto custom-scrollbar pr-1">${items.map(itemHtml).join("")}</div>`}
+            </div>
+        </div>
+    </section>`;
+  }
+  function fiscalYearCardHtml() {
+    const year = parseFiscalYear(state.fiscalYear) ?? currentFiscalYear();
+    const stepBtn = (delta, label) => `<button type="button" onclick="actions.adjustFiscalYear(${delta})" aria-label="${label}" class="w-10 h-11 shrink-0 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 font-black shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96] hover:bg-slate-50 dark:hover:bg-slate-800">${delta < 0 ? "−" : "＋"}</button>`;
+    return `<div class="bg-white dark:bg-slate-800/50 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 shadow-sm"><div class="flex flex-wrap items-center gap-x-4 gap-y-3"><div class="min-w-[220px] flex-1"><h3 class="font-black text-sm dark:text-slate-200">年度</h3><p class="text-[11px] font-bold text-slate-500 dark:text-slate-400 leading-relaxed mt-1">この時間割の年度です。引き継ぎファイル名・印刷用Excel・補教連携データに表示されます。4月始まりで自動設定していますが、違う場合はここで直してください。</p></div><div class="flex items-center gap-2">${stepBtn(-1, "年度を1年戻す")}<label class="flex items-center gap-1.5"><input id="fiscal-year-input" type="number" min="1900" max="2200" step="1" inputmode="numeric" aria-label="年度" value="${year}" onblur="actions.setFiscalYear(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" class="w-24 h-11 px-2 text-center text-lg font-black text-blue-600 dark:text-blue-400 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-xl outline-none focus:border-blue-500 appearance-none"><span class="text-sm font-black dark:text-slate-200">年度</span></label>${stepBtn(1, "年度を1年進める")}</div></div></div>`;
+  }
+  window.viewStep1 = () => `<div class="flex flex-col gap-4 min-h-full">${inquiryCardHtml()}${fiscalYearCardHtml()}${elementaryPresetCardHtml()}${weekPatternCardHtml()}<div class="bg-white dark:bg-slate-800/50 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 shadow-sm"><h3 class="font-black text-sm mb-1 dark:text-slate-200">学級数</h3><p class="text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-3">0クラスにした学年は、担当設定・生成・出力の対象から外れます。設定済みの担任・担当は消えず、クラス数を戻すと復活します。</p><div class="grid grid-cols-3 md:grid-cols-6 gap-3">${GRADES.map((g) => `<div class="bg-slate-50 dark:bg-slate-900 p-2 rounded-xl border dark:border-slate-800 flex flex-col items-center"><span class="text-slate-500 text-xs font-bold">${g}年</span><div class="flex items-center gap-1 mt-1"><button onclick="actions.updateGrade(${g},-1)" aria-label="${g}年のクラス数を減らす" class="w-6 h-6 rounded bg-white dark:bg-slate-800 border shadow-sm font-black text-slate-500">-</button><input id="gr-${g}" type="number" min="0" aria-label="${g}年のクラス数" value="${esc(state.grades?.[g] ?? 1)}" onblur="actions.setGrade(${g},this.value)" class="w-8 text-lg font-black text-blue-600 text-center bg-transparent outline-none appearance-none"><button onclick="actions.updateGrade(${g},1)" aria-label="${g}年のクラス数を増やす" class="w-6 h-6 rounded bg-white dark:bg-slate-800 border shadow-sm font-black text-slate-500">+</button></div></div>`).join("")}</div></div><div class="bg-white dark:bg-slate-800/50 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 shadow-sm"><div class="flex flex-wrap items-center gap-2 mb-3"><h3 class="font-black text-sm dark:text-slate-200 mr-auto">日ごとのコマ数</h3><button onclick="actions.openPeriodPatternModal('standard')" class="text-[11px] font-black bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-xl shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">標準の型を入れる</button><button onclick="actions.openPeriodPatternModal('copy')" class="text-[11px] font-black bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 px-3 py-2 rounded-xl shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">コマ数をコピー</button></div><div id="step1-pd-scroll" class="overflow-x-auto custom-scrollbar"><table class="w-full text-xs text-center border-collapse min-w-[500px]"><thead><tr><th class="p-2 border-b dark:border-slate-700">学年</th>${DAYS3.map((d) => `<th class="p-2 border-b dark:border-slate-700 font-black">${d}曜</th>`).join("")}</tr></thead><tbody>${GRADES.map((g) => `<tr><td class="p-2 font-bold border-b dark:border-slate-700 dark:text-slate-300">${g}年</td>${DAYS3.map((d) => `<td class="p-2 border-b dark:border-slate-700"><div class="flex items-center justify-center gap-1"><button onclick="actions.updatePeriod(${g},'${d}',-1)" class="w-5 h-5 bg-slate-100 dark:bg-slate-700 border rounded font-black text-slate-500">-</button><input id="pd-${g}-${d}" type="number" value="${esc(state.periods?.[g]?.[d] || 0)}" onblur="actions.setPeriod(${g},'${d}',this.value)" class="w-6 text-center font-black text-blue-600 bg-transparent outline-none appearance-none"><button onclick="actions.updatePeriod(${g},'${d}',1)" class="w-5 h-5 bg-slate-100 dark:bg-slate-700 border rounded font-black text-slate-500">+</button></div></td>`).join("")}</tr>`).join("")}</tbody></table></div></div></div>`;
   window.viewStep2 = () => `<div class="flex flex-col items-center justify-center h-full text-center space-y-4"><div class="bg-white dark:bg-slate-800/50 border dark:border-slate-800 rounded-[32px] p-6 shadow-sm"><h2 class="text-xl font-black mb-2 dark:text-slate-100">行事・全校不可枠設定</h2><p class="text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-4">全校で授業を入れない枠です（行事・委員会など）。枠を押すと切り替わります。</p>${buildGrid(null, state.globalBlocks, "actions.toggleBlock('__KEY__')", "step2-grid-scroll", globalGridBulk())}</div></div>`;
   function hoursAdjustmentHtml() {
     const config = weekPatternConfig();
@@ -4913,7 +5779,7 @@
     const hrOpts = `<option value="">専科等</option>` + GRADES.map((g) => Array.from({ length: parseInt(state.grades?.[g]) || 0 }, (_, i) => `<option value="${g}-${i + 1}">${g}年${i + 1}組</option>`).join("")).join("");
     return `<div class="flex flex-col md:flex-row gap-4 h-full"><div class="w-full md:w-1/2 flex flex-col bg-white dark:bg-slate-800 border dark:border-slate-800 p-3 min-h-[300px] rounded-2xl"><div class="flex flex-wrap justify-between items-center gap-2 mb-2"><h3 class="font-black text-xs dark:text-slate-300">教員名簿</h3><div class="flex flex-wrap justify-end gap-1.5 ml-auto"><button onclick="actions.openTeacherNgBulkModal()" class="text-[10px] font-black bg-amber-500 hover:bg-amber-600 text-white px-2.5 py-1.5 rounded-lg shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">不可枠の一括設定</button><button onclick="actions.openMaxHoursBulkModal()" ${(state.teachers || []).length ? "" : "disabled"} class="text-[10px] font-black bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 border border-blue-300 dark:border-blue-800 px-2.5 py-1.5 rounded-lg transition-[background-color,opacity,scale] duration-150 ease-out enabled:active:scale-[0.96] disabled:opacity-40">上限時数の一括変更</button><button onclick="actions.openRosterPasteModal()" class="text-[10px] font-black bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 border border-blue-300 dark:border-blue-800 px-2.5 py-1.5 rounded-lg transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">貼り付けで取り込む</button><button onclick="actions.addTeacher()" class="text-[10px] font-black bg-blue-600 text-white px-2.5 py-1.5 rounded-lg transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">+ 追加</button></div></div><div id="step4-teas-scroll" class="flex-1 overflow-y-auto custom-scrollbar space-y-1.5 pr-1">${(state.teachers || []).map((tc, i) => {
       const isSel = tc.id === state.selectedTeacherId, isEdit = tc.id === state.editingTeacherId, maxH = parseInt(tc.maxHours) || 24;
-      return `<div onclick="actions.handleTeacherClick('${escJs(tc.id)}')" class="flex items-center gap-1 p-2 rounded-xl border cursor-pointer transition-colors ${isSel ? "bg-blue-50 dark:bg-blue-900/40 border-blue-400" : "bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800"}"><div class="flex flex-col gap-0.5"><button onclick="event.stopPropagation();actions.moveItem('teachers',${i},-1)" class="w-5 h-4 text-[9px] text-slate-400 hover:bg-slate-200 rounded flex items-center justify-center">▲</button><button onclick="event.stopPropagation();actions.moveItem('teachers',${i},1)" class="w-5 h-4 text-[9px] text-slate-400 hover:bg-slate-200 rounded flex items-center justify-center">▼</button></div><div class="flex-1 px-2" ondblclick="event.stopPropagation();actions.startEditTeacher('${escJs(tc.id)}')">${isEdit ? `<input id="te-nm-${esc(tc.id)}" type="text" value="${esc(tc.name)}" onblur="actions.updateTeacher('${escJs(tc.id)}','name',this.value);actions.stopEditTeacher()" class="m3-input !p-1 text-sm">` : `<span class="text-sm font-black truncate block select-none pointer-events-none dark:text-slate-100">${esc(tc.name)}先生${tc.workdayPattern?.length ? ` <span class="text-[9px] font-black text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/40 border border-amber-200 dark:border-amber-800 rounded-full px-1.5 py-0.5">${esc(tc.workdayPattern.join(""))}出勤</span>` : ""}${tc.note ? ` <span class="text-[9px] font-bold text-slate-400 dark:text-slate-500">${esc(tc.note)}</span>` : ""}</span>`}</div><select id="te-hr-${esc(tc.id)}" onchange="actions.updateTeacherHomeroom('${escJs(tc.id)}',this.value)" onclick="event.stopPropagation()" class="text-[10px] p-1 bg-white dark:bg-slate-800 rounded border dark:border-slate-700 outline-none dark:text-slate-200">${tc.homeroom ? hrOpts.includes(`value="${esc(tc.homeroom)}"`) ? hrOpts.replace(`value="${esc(tc.homeroom)}"`, `value="${esc(tc.homeroom)}" selected`) : hrOpts + `<option value="${esc(tc.homeroom)}" selected>${esc(tc.homeroom.replace("-", "年"))}組（対象外）</option>` : hrOpts}</select><div class="flex items-center gap-1 bg-white dark:bg-slate-800 border dark:border-slate-700 p-1 rounded" onclick="event.stopPropagation()">${state.editingTeacherLimitId === tc.id ? `<input id="te-lm-${esc(tc.id)}" type="number" value="${maxH}" onblur="actions.updateTeacher('${escJs(tc.id)}','maxHours',parseInt(this.value)||0);state.editingTeacherLimitId=null;render();" class="w-8 text-center font-black text-blue-600 bg-slate-100 dark:bg-slate-900 rounded appearance-none" autofocus>` : `<button onclick="actions.updateTeacher('${escJs(tc.id)}','maxHours',Math.max(0,${maxH}-1))" class="text-slate-400 font-black px-1 hover:bg-slate-100 dark:hover:bg-slate-700 rounded">-</button><span onclick="state.editingTeacherLimitId='${escJs(tc.id)}';render();" class="text-center font-black text-blue-600 text-xs cursor-pointer w-4">${maxH}</span><button onclick="actions.updateTeacher('${escJs(tc.id)}','maxHours',${maxH}+1)" class="text-slate-400 font-black px-1 hover:bg-slate-100 dark:hover:bg-slate-700 rounded">+</button>`}</div><button onclick="event.stopPropagation();actions.removeTeacher('${escJs(tc.id)}')" class="text-slate-300 hover:text-rose-500 px-2">✕</button></div>`;
+      return `<div onclick="actions.handleTeacherClick('${escJs(tc.id)}')" class="flex items-center gap-1 p-2 rounded-xl border cursor-pointer transition-colors ${isSel ? "bg-blue-50 dark:bg-blue-900/40 border-blue-400" : "bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800"}"><div class="flex flex-col gap-0.5"><button onclick="event.stopPropagation();actions.moveItem('teachers',${i},-1)" class="w-5 h-4 text-[9px] text-slate-400 hover:bg-slate-200 rounded flex items-center justify-center">▲</button><button onclick="event.stopPropagation();actions.moveItem('teachers',${i},1)" class="w-5 h-4 text-[9px] text-slate-400 hover:bg-slate-200 rounded flex items-center justify-center">▼</button></div><div class="flex-1 px-2" ondblclick="event.stopPropagation();actions.startEditTeacher('${escJs(tc.id)}')">${isEdit ? `<input id="te-nm-${esc(tc.id)}" type="text" value="${esc(tc.name)}" onblur="actions.updateTeacher('${escJs(tc.id)}','name',this.value);actions.stopEditTeacher()" class="m3-input !p-1 text-sm">` : `<span class="text-sm font-black truncate block select-none pointer-events-none dark:text-slate-100">${esc(tc.name)}先生${tc.workdayPattern?.length ? ` <span class="text-[9px] font-black text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/40 border border-amber-200 dark:border-amber-800 rounded-full px-1.5 py-0.5">${esc(tc.workdayPattern.join(""))}出勤</span>` : ""}${tc.note ? ` <span class="text-[9px] font-bold text-slate-400 dark:text-slate-500">${esc(tc.note)}</span>` : ""}${tc.previousHomeroom ? ` <span class="text-[9px] font-black text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-full px-1.5 py-0.5">${esc(previousHomeroomLabel(tc.previousHomeroom))}</span>` : ""}</span>`}</div><select id="te-hr-${esc(tc.id)}" onchange="actions.updateTeacherHomeroom('${escJs(tc.id)}',this.value)" onclick="event.stopPropagation()" class="text-[10px] p-1 bg-white dark:bg-slate-800 rounded border dark:border-slate-700 outline-none dark:text-slate-200">${tc.homeroom ? hrOpts.includes(`value="${esc(tc.homeroom)}"`) ? hrOpts.replace(`value="${esc(tc.homeroom)}"`, `value="${esc(tc.homeroom)}" selected`) : hrOpts + `<option value="${esc(tc.homeroom)}" selected>${esc(tc.homeroom.replace("-", "年"))}組（対象外）</option>` : hrOpts}</select><div class="flex items-center gap-1 bg-white dark:bg-slate-800 border dark:border-slate-700 p-1 rounded" onclick="event.stopPropagation()">${state.editingTeacherLimitId === tc.id ? `<input id="te-lm-${esc(tc.id)}" type="number" value="${maxH}" onblur="actions.updateTeacher('${escJs(tc.id)}','maxHours',parseInt(this.value)||0);state.editingTeacherLimitId=null;render();" class="w-8 text-center font-black text-blue-600 bg-slate-100 dark:bg-slate-900 rounded appearance-none" autofocus>` : `<button onclick="actions.updateTeacher('${escJs(tc.id)}','maxHours',Math.max(0,${maxH}-1))" class="text-slate-400 font-black px-1 hover:bg-slate-100 dark:hover:bg-slate-700 rounded">-</button><span onclick="state.editingTeacherLimitId='${escJs(tc.id)}';render();" class="text-center font-black text-blue-600 text-xs cursor-pointer w-4">${maxH}</span><button onclick="actions.updateTeacher('${escJs(tc.id)}','maxHours',${maxH}+1)" class="text-slate-400 font-black px-1 hover:bg-slate-100 dark:hover:bg-slate-700 rounded">+</button>`}</div><button onclick="event.stopPropagation();actions.removeTeacher('${escJs(tc.id)}')" class="text-slate-300 hover:text-rose-500 px-2">✕</button></div>`;
     }).join("")}</div></div><div class="flex-1 flex flex-col bg-slate-100/50 dark:bg-slate-800/30 border dark:border-slate-800 p-4 min-h-[300px] items-center rounded-2xl">${t ? `<div class="w-full bg-gradient-to-r from-blue-600 to-indigo-700 rounded-2xl p-4 mb-4 text-white flex justify-between items-center"><h3 class="font-black text-lg">\uD83D\uDC64 ${esc(t.name)}先生</h3><span class="text-[9px] font-black bg-black/20 px-2 py-1 rounded-full border border-white/20">NG枠設定</span></div>${teacherNgScopeHtml()}${buildGrid(teacherNgDisplayMap(t), state.globalBlocks, `actions.toggleTeacherNG('${escJs(t.id)}','__KEY__')`, "step4-grid-scroll", teacherGridBulk(t))}` : '<div class="flex-1 flex items-center justify-center text-slate-400 font-black">教員を選択してください</div>'}</div></div>`;
   };
   window.viewStep5 = () => {
@@ -4938,7 +5804,7 @@
     const aCls = state.dashFilter, cData = state.classAssignments[aCls] || {}, grade = aCls.split("-")[0], PERIODS = getDynamicPeriods();
     let tH = 0;
     (state.subjects || []).forEach((s) => tH += parseInt(s.stdHours?.[grade]) || 0);
-    const tOpts = `<option value="">--未設定--</option>` + (state.teachers || []).map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join(""), tOptsSel = cData.homeroom ? tOpts.replace(`value="${esc(cData.homeroom)}"`, `value="${esc(cData.homeroom)}" selected`) : tOpts, hrN = safeFind(state.teachers, "id", cData.homeroom)?.name || "未設定";
+    const tOpts = `<option value="">--未設定--</option>` + (state.teachers || []).map((t) => `<option value="${esc(t.id)}">${esc(t.name)}${t.previousHomeroom ? `（${esc(previousHomeroomLabel(t.previousHomeroom))}）` : ""}</option>`).join(""), tOptsSel = cData.homeroom ? tOpts.replace(`value="${esc(cData.homeroom)}"`, `value="${esc(cData.homeroom)}" selected`) : tOpts, hrN = safeFind(state.teachers, "id", cData.homeroom)?.name || "未設定";
     return `<div class="flex flex-col lg:flex-row h-full gap-3 overflow-hidden"><div class="w-full lg:w-1/6 bg-slate-100 dark:bg-slate-800 rounded-2xl flex flex-col h-1/4 lg:h-full border dark:border-slate-700"><div class="p-2 border-b dark:border-slate-700 font-black text-[10px] text-center dark:text-slate-400">クラス</div><div id="step6-left-scroll" class="flex-1 overflow-y-auto p-2 flex lg:flex-col flex-wrap gap-1 custom-scrollbar">${classes.map((c) => `<button onclick="actions.setDashFilter('${escJs(c)}')" class="p-2 rounded-xl text-left border dark:border-slate-700 ${c === aCls ? "bg-blue-600 text-white" : "bg-white dark:bg-slate-900 dark:text-slate-200"} w-full"><span class="font-black text-sm">${esc(c)}</span></button>`).join("")}</div></div><div class="flex-1 bg-white dark:bg-slate-900 border dark:border-slate-700 rounded-2xl flex flex-col overflow-hidden"><div class="p-3 bg-blue-50/50 dark:bg-slate-800/50 border-b dark:border-slate-800 flex flex-wrap gap-2 justify-between items-center"><h3 class="font-black text-blue-900 dark:text-blue-300">${esc(aCls)} (計${tH}コマ)</h3><div class="flex flex-wrap gap-1.5 items-center"><button onclick="actions.applyHomeroomBulk()" class="text-[10px] font-black bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1.5 rounded-lg shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">担任へ一括割当</button><button onclick="actions.openBulkAssignModal()" class="text-[10px] font-black bg-amber-500 hover:bg-amber-600 text-white px-2.5 py-1.5 rounded-lg shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">学年一括設定</button><select id="hr-sel" aria-label="担任" onchange="actions.updateHomeroom('${escJs(aCls)}',this.value)" class="p-1 rounded text-sm font-black border dark:bg-slate-700 dark:border-slate-600 dark:text-white">${tOptsSel}</select></div></div><p class="px-3 py-1.5 text-[10px] font-bold text-slate-500 dark:text-slate-400 bg-blue-50/30 dark:bg-slate-800/30 border-b dark:border-slate-800">全クラス・全教科を一旦担任へ割り当てます。専科・分担の設定は上書きしません。担任を変えたら再実行すると一括割当分だけ新しい担任へ移ります。</p><div id="step6-right-scroll" class="flex-1 overflow-y-auto p-2 custom-scrollbar space-y-1 pb-20">${(state.subjects || []).map((s) => {
       const std = parseInt(s.stdHours?.[grade]) || 0;
       if (std <= 0)
@@ -5624,6 +6490,256 @@
     html += `</div>`;
     return html;
   };
+  var ANNUAL_ROLLOVER_STEPS = ["退避とファイル保存", "年度・クラス数", "教員名簿", "確認と実行"];
+  function annualRolloverFromYear() {
+    return parseFiscalYear(state.fiscalYear) || currentFiscalYear();
+  }
+  function annualRolloverStash() {
+    const d = annualRolloverDraft;
+    if (!d)
+      return;
+    try {
+      const result = stashBackupGenerationDetailed("before-annual-rollover", { protected: true });
+      d.stashOk = result.ok;
+      d.stashError = result.ok ? "" : result.failure === "quota" ? "端末の保存容量が不足しているため、保護枠へ退避できませんでした。" : "保護枠への退避に失敗しました。";
+    } catch (e) {
+      d.stashOk = false;
+      d.stashError = "保護枠への退避に失敗しました。";
+    }
+  }
+  function annualRolloverDraftClasses() {
+    return activeClassList({ grades: annualRolloverDraft.grades, classAssignments: state.classAssignments });
+  }
+  function annualRolloverAddPasteParsed() {
+    const d = annualRolloverDraft;
+    const remainingNames = (state.teachers || []).filter((t) => !d.removeTeacherIds.includes(t.id)).map((t) => t.name);
+    return parseTeacherRosterPaste(d.addPasteText, annualRolloverDraftClasses(), 24, { existingNames: remainingNames });
+  }
+  function annualRolloverReplaceParsed() {
+    const d = annualRolloverDraft;
+    return parseTeacherRosterPaste(d.replacePasteText, annualRolloverDraftClasses(), 24, { existingNames: (state.teachers || []).map((t) => t.name) });
+  }
+  function annualRolloverAdditions() {
+    const d = annualRolloverDraft;
+    const pasteRows = d.addPasteText.trim() ? annualRolloverAddPasteParsed().rows.map((r) => ({ name: r.name, maxHours: r.maxHours, note: r.note || undefined, homeroom: r.homeroom || undefined })) : [];
+    return [...d.manualAdds, ...pasteRows];
+  }
+  function annualRolloverWarnings() {
+    const d = annualRolloverDraft;
+    if (d.rosterMode === "replace") {
+      const parsed = annualRolloverReplaceParsed();
+      return [
+        ...parsed.errors.map((e) => `${e.line}行目: ${e.reason}`),
+        ...rosterReplacementPreview(state, parsed.rows).warnings
+      ];
+    }
+    const parsed = d.addPasteText.trim() ? annualRolloverAddPasteParsed() : { errors: [] };
+    return [
+      ...parsed.errors.map((e) => `${e.line}行目: ${e.reason}`),
+      ...rosterAdditionWarnings(state, d.removeTeacherIds, annualRolloverAdditions())
+    ];
+  }
+  function annualRolloverBtnCls(kind) {
+    if (kind === "primary")
+      return "px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl font-black text-sm shadow-md transition-[background-color,opacity,scale] duration-150 ease-out enabled:active:scale-[0.96]";
+    if (kind === "danger")
+      return "px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-black text-sm shadow-md transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]";
+    return "px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]";
+  }
+  function annualRolloverWarningsHtml(warnings) {
+    if (!warnings.length)
+      return "";
+    return `<div class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-2xl p-3.5"><p class="text-xs font-black text-amber-900 dark:text-amber-100">確認してください（${warnings.length}件）</p><ul class="mt-1.5 text-[11px] font-bold text-amber-800 dark:text-amber-200 leading-relaxed list-disc pl-4">${warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>`;
+  }
+  function annualRolloverStep0Html(d) {
+    const fromYear = annualRolloverFromYear();
+    const protectedGen = protectedBackupGeneration(readBackupGenerations());
+    let h = `<p class="text-sm font-bold text-slate-700 dark:text-slate-200 leading-relaxed">${fromYear}年度の設定を引き継いで、${esc(d.fiscalYear)}年度の時間割作成に入ります。まず更新前の状態を退避してください。</p>`;
+    h += d.stashOk ? `<div class="bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-2xl p-3.5"><p class="text-sm font-black text-emerald-900 dark:text-emerald-100">\uD83D\uDD12 更新前の状態を保護枠へ退避しました</p><p class="text-[11px] font-bold text-emerald-800 dark:text-emerald-200 leading-relaxed mt-1">通常の自動バックアップ（直近8世代）は生成などの節目で押し出されますが、保護枠の1件は自動間引きの対象外に残ります。更新後に戻す場合は、保存状態・履歴からこの「年度更新前（保護枠）」を復元してください。</p></div>` : `<div class="bg-rose-50 dark:bg-rose-900/20 border border-rose-200 dark:border-rose-800 rounded-2xl p-3.5" role="alert"><p class="text-sm font-black text-rose-900 dark:text-rose-100">⚠️ 保護枠へ退避できませんでした</p><p class="text-[11px] font-bold text-rose-800 dark:text-rose-200 leading-relaxed mt-1">${esc(d.stashError)}引き継ぎファイルを保存すれば、そちらから更新前へ戻せます。保存状態・履歴から古い自動バックアップを削除すると退避できる場合があります。</p><div class="flex flex-wrap gap-2 mt-3"><button onclick="actions.annualRolloverRetryStash()" class="${annualRolloverBtnCls("plain")}">退避を再試行</button><button onclick="actions.openBackupHistory()" class="${annualRolloverBtnCls("plain")}">保存状態・履歴を開く</button></div></div>`;
+    h += `<div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-3.5">
+        <p class="text-sm font-black text-slate-800 dark:text-slate-100">前年度の引き継ぎファイル</p>
+        <p class="text-[11px] font-bold text-slate-500 dark:text-slate-400 leading-relaxed mt-1">4月・5月に「去年の時間割をもう一度見たい」場面が必ずあります。保護枠に加えて、ファイルとしても残しておくのが最も確実です。</p>
+        <button onclick="actions.annualRolloverSaveHandoverFile()" class="mt-3 w-full px-5 py-3 ${d.fileSaved ? "bg-emerald-50 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700" : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-md"} rounded-xl font-black text-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">${d.fileSaved ? `✓ ${fromYear}年度の引き継ぎファイルを保存済み（もう一度保存する）` : `まず前年度（${fromYear}年度）の引き継ぎファイルを保存しておく（強く推奨）`}</button>
+        ${protectedGen ? `<p class="text-[10px] font-bold text-slate-400 dark:text-slate-500 mt-2">現在の保護枠: ${esc(new Date(protectedGen.savedAt).toLocaleString("ja-JP", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }))}（${esc(BACKUP_REASON_LABELS[protectedGen.reason] || protectedGen.reason)}）</p>` : ""}
+    </div>`;
+    h += `<div class="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-3.5 text-[11px] font-bold text-slate-600 dark:text-slate-300 leading-relaxed">
+        <p><span class="font-black text-slate-800 dark:text-slate-100">引き継ぐもの</span>: 教科と年間時数、特別教室、週パターンと回転順序、配置ルール、コマ数の型、全校の固定不可枠（確認を促します）、特殊授業の骨格</p>
+        <p class="mt-1"><span class="font-black text-slate-800 dark:text-slate-100">リセットするもの</span>: 配置済み時間割・ピン留め・手動調整・仮配置、担任（自動繰り上げしません）、専科・分担の担当、固定枠、教員の不可枠（既定）</p>
+    </div>`;
+    return h;
+  }
+  function annualRolloverStep1Html(d) {
+    const fromYear = annualRolloverFromYear();
+    const newClasses = annualRolloverDraftClasses();
+    const oldClasses = activeClassList(state);
+    const removedClasses = oldClasses.filter((c) => !newClasses.includes(c));
+    const config = weekPatternConfig();
+    let h = `<div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-3.5">
+        <div class="flex flex-wrap items-center gap-3">
+            <div class="flex-1 min-w-[200px]"><p class="text-sm font-black text-slate-800 dark:text-slate-100">新年度</p><p class="text-[11px] font-bold text-slate-500 dark:text-slate-400 mt-0.5">${fromYear}年度から更新します。違う場合は直してください。</p></div>
+            <div class="flex items-center gap-1.5">
+                <button onclick="actions.annualRolloverStepFiscalYear(-1)" aria-label="年度を1年戻す" class="w-9 h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 shadow-sm font-black text-slate-500 transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">−</button>
+                <input id="annual-rollover-year" type="number" min="1900" max="2200" aria-label="新年度" value="${esc(d.fiscalYear)}" onchange="actions.annualRolloverSetFiscalYear(this.value)" class="w-24 text-center text-lg font-black text-blue-600 dark:text-blue-300 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl py-1.5 outline-none focus:border-blue-500 appearance-none">
+                <span class="text-sm font-black text-slate-600 dark:text-slate-300">年度</span>
+                <button onclick="actions.annualRolloverStepFiscalYear(1)" aria-label="年度を1年進める" class="w-9 h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 shadow-sm font-black text-slate-500 transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">＋</button>
+            </div>
+        </div>
+    </div>`;
+    h += `<div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-3.5">
+        <p class="text-sm font-black text-slate-800 dark:text-slate-100">学年ごとのクラス数</p>
+        <p class="text-[11px] font-bold text-slate-500 dark:text-slate-400 mt-0.5">新年度の学級編制に合わせてください。合計 ${newClasses.length} クラスです。</p>
+        <div class="grid grid-cols-3 md:grid-cols-6 gap-2.5 mt-3">${GRADES.map((g) => `<div class="bg-slate-50 dark:bg-slate-900 p-2 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-col items-center"><span class="text-slate-500 dark:text-slate-400 text-xs font-bold">${g}年</span><div class="flex items-center gap-1 mt-1"><button onclick="actions.annualRolloverStepGrade(${g},-1)" aria-label="${g}年のクラス数を減らす" class="w-7 h-7 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 shadow-sm font-black text-slate-500 transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">−</button><input type="number" min="0" max="30" aria-label="${g}年のクラス数" value="${esc(d.grades[g] ?? 0)}" onchange="actions.annualRolloverSetGrade(${g},this.value)" class="w-9 text-lg font-black text-blue-600 dark:text-blue-300 text-center bg-transparent outline-none appearance-none"><button onclick="actions.annualRolloverStepGrade(${g},1)" aria-label="${g}年のクラス数を増やす" class="w-7 h-7 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 shadow-sm font-black text-slate-500 transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">＋</button></div></div>`).join("")}</div>
+        ${removedClasses.length ? `<p class="text-[11px] font-bold text-amber-700 dark:text-amber-300 leading-relaxed mt-3">クラス数が減るため、${esc(removedClasses.join("、"))} の担当設定と特殊授業の対象参照は自動で掃除します。</p>` : ""}
+        ${newClasses.length === 0 ? `<p class="text-[11px] font-bold text-rose-600 dark:text-rose-300 leading-relaxed mt-3">対象クラスが0件です。少なくとも1学年は1クラス以上にしてください（このまま進むと診断で案内します）。</p>` : ""}
+    </div>`;
+    if (config.mode === "multi") {
+      h += `<div class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-2xl p-3.5">
+            <p class="text-sm font-black text-amber-900 dark:text-amber-100">週パターンの回転アンカーは要確認になります</p>
+            <p class="text-[11px] font-bold text-amber-800 dark:text-amber-200 leading-relaxed mt-1">回転順序（${esc(rotationNames(config).join(" → "))}）は引き継ぎますが、学期始め・夏休み明け・冬休み明けの開始パターンは暦が変わるため、更新後に診断バーで未確認として案内します。ステップ1で確認して「確認済みにする」を押してください。</p>
+            <p class="text-[11px] font-bold text-amber-800 dark:text-amber-200 mt-1.5">現在: ${WEEK_PATTERN_ANCHORS.map((a) => `${esc(a.label)}＝${esc(weekPatternName(config, config.anchors[a.key]))}`).join("／")}</p>
+        </div>`;
+    } else {
+      h += `<div class="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-3.5 text-[11px] font-bold text-slate-600 dark:text-slate-300 leading-relaxed">週パターンは「毎週同じ」のため、回転アンカーの確認は不要です。</div>`;
+    }
+    return h;
+  }
+  function annualRolloverStep2Html(d) {
+    const prevHomerooms = collectPreviousHomerooms(state);
+    const modeBtn = (mode, title, desc) => `<button onclick="actions.annualRolloverSetRosterMode('${mode}')" aria-pressed="${d.rosterMode === mode}" class="text-left border rounded-2xl px-3.5 py-3 transition-[background-color,border-color,scale] duration-150 ease-out enabled:active:scale-[0.96] ${d.rosterMode === mode ? "border-blue-500 bg-blue-50 dark:bg-blue-900/30" : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"}"><span class="block text-xs font-black dark:text-slate-100">${title}</span><span class="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">${desc}</span></button>`;
+    let h = `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${modeBtn("diff", "差分編集（推奨）", "退職・異動の先生を外し、新任だけを足します。残る先生の設定が自然に維持されます。")}${modeBtn("replace", "全差し替え貼り付け", "新年度名簿を丸ごと貼り替えます。フルネーム完全一致の先生だけ持ち時数上限を引き継ぎます。")}</div>`;
+    if (d.rosterMode === "diff") {
+      const teachers = state.teachers || [];
+      h += `<div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-3.5">
+            <p class="text-sm font-black text-slate-800 dark:text-slate-100">退職・異動の先生を外す</p>
+            <p class="text-[11px] font-bold text-slate-500 dark:text-slate-400 mt-0.5">外す先生にチェックしてください（${d.removeTeacherIds.length}名選択中／全${teachers.length}名）。担任だった先生には昨年の担任クラスを添えています。</p>
+            <div class="mt-2.5 flex flex-col gap-1.5 max-h-[320px] overflow-y-auto custom-scrollbar overscroll-contain pr-1">
+            ${teachers.length ? teachers.map((t) => {
+        const checked = d.removeTeacherIds.includes(t.id);
+        const prev = prevHomerooms[t.id];
+        return `<label class="flex items-center gap-2.5 px-3 py-2 rounded-xl border cursor-pointer transition-colors duration-150 ${checked ? "bg-rose-50 dark:bg-rose-900/20 border-rose-300 dark:border-rose-700" : "bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800"}">
+                    <input type="checkbox" ${checked ? "checked" : ""} onchange="actions.annualRolloverToggleRemoveTeacher('${escJs(t.id)}',this.checked)" aria-label="${esc(t.name)}先生を外す" class="w-4 h-4 shrink-0 accent-rose-600">
+                    <span class="flex-1 min-w-0 text-sm font-black truncate ${checked ? "text-rose-800 dark:text-rose-200 line-through" : "text-slate-800 dark:text-slate-100"}">${esc(t.name)}先生${prev ? ` <span class="text-[9px] font-black text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-full px-1.5 py-0.5 no-underline inline-block">${esc(previousHomeroomLabel(prev))}</span>` : ""}</span>
+                    <span class="shrink-0 text-[10px] font-black text-slate-500 dark:text-slate-400">上限 ${esc(parseInt(t.maxHours) || 24)}コマ</span>
+                </label>`;
+      }).join("") : '<p class="text-xs font-bold text-slate-400 py-3 text-center">教員が登録されていません</p>'}
+            </div>
+        </div>`;
+      h += `<div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-3.5">
+            <p class="text-sm font-black text-slate-800 dark:text-slate-100">新任の先生を足す</p>
+            <div class="flex flex-wrap items-end gap-2 mt-2.5">
+                <label class="flex-1 min-w-[160px]"><span class="block text-[10px] font-black text-slate-500 dark:text-slate-400 mb-1">氏名（フルネーム）</span><input id="annual-rollover-new-name" type="text" placeholder="例: 高橋健" class="w-full p-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-xl text-sm font-bold outline-none focus:border-blue-500 dark:text-slate-100"></label>
+                <label><span class="block text-[10px] font-black text-slate-500 dark:text-slate-400 mb-1">持ち時数上限</span><input id="annual-rollover-new-max" type="number" min="1" max="60" value="24" class="w-20 p-2.5 text-center bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-xl text-sm font-black outline-none focus:border-blue-500 dark:text-slate-100 appearance-none"></label>
+                <button onclick="actions.annualRolloverAddManualTeacher()" class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-black text-sm shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">＋ 追加</button>
+            </div>
+            ${d.manualAdds.length ? `<div class="flex flex-wrap gap-1.5 mt-3">${d.manualAdds.map((a, i) => `<span class="inline-flex items-center gap-1.5 text-[11px] font-black bg-blue-50 dark:bg-blue-900/30 border border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200 rounded-full pl-3 pr-1.5 py-1">${esc(a.name)}先生（上限${esc(a.maxHours)}）<button onclick="actions.annualRolloverRemoveManualAdd(${i})" aria-label="${esc(a.name)}先生の追加を取り消す" class="w-5 h-5 rounded-full text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-800 font-black">✕</button></span>`).join("")}</div>` : ""}
+            <label class="block mt-4"><span class="block text-[10px] font-black text-slate-500 dark:text-slate-400 mb-1">貼り付けで足す（Excelからコピー。氏名／担当学年・組／持ち時数上限の3列。担任列は反映しません）</span>
+            <textarea id="annual-rollover-add-paste" rows="4" oninput="actions.annualRolloverUpdateAddPaste(this.value)" placeholder="ここに貼り付けてください" class="w-full p-3 border border-slate-300 dark:border-slate-600 rounded-2xl bg-slate-50 dark:bg-slate-900 dark:text-slate-100 text-sm font-bold outline-none focus:border-blue-500 transition-colors duration-150">${esc(d.addPasteText)}</textarea></label>
+            <div class="flex justify-end mt-2"><button onclick="actions.annualRolloverPreviewAddPaste()" class="${annualRolloverBtnCls("plain")}">貼り付け内容を確認</button></div>
+            ${d.addPastePreview && d.addPasteText.trim() ? (() => {
+        const p = annualRolloverAddPasteParsed();
+        return `<p class="text-[11px] font-bold text-slate-600 dark:text-slate-300 mt-2">取り込める行 ${p.rows.length}件${p.errors.length ? `／エラー ${p.errors.length}行` : ""}${p.rows.length ? `: ${esc(p.rows.map((r) => r.name).join("、"))}` : ""}</p>`;
+      })() : ""}
+        </div>`;
+    } else {
+      const parsed = d.replacePasteText.trim() ? annualRolloverReplaceParsed() : null;
+      const preview = parsed ? rosterReplacementPreview(state, parsed.rows) : null;
+      h += `<div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-3.5">
+            <p class="text-sm font-black text-slate-800 dark:text-slate-100">新年度名簿を貼り付ける</p>
+            <p class="text-[11px] font-bold text-slate-500 dark:text-slate-400 leading-relaxed mt-0.5">Excelからコピーした名簿（氏名／担当学年・組／持ち時数上限の3列）を貼り付けてください。担任列は反映せず、担任は未設定から始めます。持ち時数上限は、フルネーム完全一致の先生で上限欄が空欄の場合だけ前年を引き継ぎます。重複名・姓のみの行は引き継がず警告します。</p>
+            <textarea id="annual-rollover-replace-paste" rows="8" oninput="actions.annualRolloverUpdateReplacePaste(this.value)" placeholder="ここに貼り付けてください" class="w-full mt-2.5 p-3 border border-slate-300 dark:border-slate-600 rounded-2xl bg-slate-50 dark:bg-slate-900 dark:text-slate-100 text-sm font-bold outline-none focus:border-blue-500 transition-colors duration-150">${esc(d.replacePasteText)}</textarea>
+            <div class="flex justify-end mt-2"><button onclick="actions.annualRolloverPreviewReplacePaste()" class="${annualRolloverBtnCls("plain")}">貼り付け内容を確認</button></div>
+            ${d.replacePastePreview && parsed ? `<div class="mt-2.5 text-[11px] font-bold text-slate-600 dark:text-slate-300 leading-relaxed"><p>取り込める行 ${preview.rowCount}件${parsed.errors.length ? `／エラー ${parsed.errors.length}行` : ""}。前年とフルネーム完全一致して上限を引き継げる先生 ${preview.inheritedNames.length}名${preview.inheritedNames.length ? `: ${esc(preview.inheritedNames.join("、"))}` : ""}。</p></div>` : ""}
+        </div>`;
+    }
+    h += annualRolloverWarningsHtml(annualRolloverWarnings());
+    return h;
+  }
+  function annualRolloverStep3Html(d) {
+    const fromYear = annualRolloverFromYear();
+    const newClasses = annualRolloverDraftClasses();
+    const globalSlots = listGlobalBlockSlots(state);
+    const config = weekPatternConfig();
+    let rosterText;
+    if (d.rosterMode === "replace") {
+      const parsed = annualRolloverReplaceParsed();
+      const preview = rosterReplacementPreview(state, parsed.rows);
+      rosterText = `全差し替えで ${preview.rowCount}名（上限引き継ぎ ${preview.inheritedNames.length}名）`;
+    } else {
+      const additions = annualRolloverAdditions();
+      const remaining = (state.teachers || []).length - d.removeTeacherIds.length;
+      rosterText = `残る先生 ${remaining}名／外す先生 ${d.removeTeacherIds.length}名／加わる先生 ${additions.length}名`;
+    }
+    const row = (label, value) => `<div class="flex items-baseline justify-between gap-3 py-1.5 border-b border-slate-100 dark:border-slate-800 last:border-b-0"><span class="text-[11px] font-black text-slate-500 dark:text-slate-400 shrink-0">${label}</span><span class="text-xs font-black text-right text-slate-800 dark:text-slate-100">${value}</span></div>`;
+    let h = `<div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl px-3.5 py-2.5">
+        ${row("年度", `${fromYear}年度 → ${esc(d.fiscalYear)}年度`)}
+        ${row("クラス数", `${GRADES.map((g) => `${g}年${parseInt(d.grades[g]) || 0}`).join("・")}（合計${newClasses.length}クラス）`)}
+        ${row("教員名簿", esc(rosterText))}
+        ${row("担任・専科担当", "未設定に戻す（昨年の担任は教員側に小さく表示）")}
+        ${row("配置済み時間割・ピン留め・固定枠", "全て消す")}
+        ${row("全校の固定不可枠", globalSlots.length ? `${globalSlots.length}枠を引き継ぐ（${esc(globalSlots.join("、"))}）` : "なし")}
+        ${config.mode === "multi" ? row("回転アンカー", "要確認として診断バーで案内") : ""}
+    </div>`;
+    if (globalSlots.length) {
+      h += `<div class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-2xl p-3.5 text-[11px] font-bold text-amber-800 dark:text-amber-200 leading-relaxed">全校の固定不可枠（クラブ・委員会など）は引き継ぎますが、曜日・時限が新年度も同じか、更新後にステップ2で確認してください。</div>`;
+    }
+    h += `<label class="flex items-start gap-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-3.5 cursor-pointer">
+        <input type="checkbox" ${d.keepTeacherNgTimes ? "checked" : ""} onchange="actions.annualRolloverSetKeepNg(this.checked)" class="w-4 h-4 mt-0.5 shrink-0 accent-blue-600">
+        <span><span class="block text-sm font-black text-slate-800 dark:text-slate-100">前年の教員不可枠を引き継ぐ</span>
+        <span class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 leading-relaxed mt-0.5">既定はリセットです。非常勤・ALT・巡回専科の出勤曜日や短時間勤務は年度ごとに変わるため、前年の不可枠が黙って残ると配置できない原因を追えなくなります。出勤曜日が変わらない先生が多い場合だけチェックしてください。</span></span>
+    </label>`;
+    h += annualRolloverWarningsHtml(annualRolloverWarnings());
+    h += `<p class="text-[11px] font-bold text-slate-500 dark:text-slate-400 leading-relaxed">実行後、診断バーで担任未設定・専科未割当${config.mode === "multi" ? "・回転アンカー未確認" : ""}を案内します。更新前へは保護枠の自動バックアップ${d.fileSaved ? "または保存した引き継ぎファイル" : ""}から戻せます。</p>`;
+    return h;
+  }
+  function showAnnualRolloverWizard(keepScroll) {
+    const d = annualRolloverDraft;
+    if (!d)
+      return;
+    const scrollEl = document.getElementById("modal-scroll");
+    const scrollTop = keepScroll && scrollEl ? scrollEl.scrollTop : 0;
+    const fromYear = annualRolloverFromYear();
+    let h = modalHeaderHtml(`\uD83D\uDD04 年度更新（${fromYear}年度 → ${esc(d.fiscalYear)}年度）`, "text-blue-900 dark:text-blue-300", true, true);
+    h += `<div class="flex flex-wrap gap-1.5 mb-3 shrink-0" role="list" aria-label="年度更新の手順">${ANNUAL_ROLLOVER_STEPS.map((label, i) => `<span role="listitem" aria-current="${i === d.step ? "step" : "false"}" class="text-[10px] font-black px-2.5 py-1 rounded-full border ${i === d.step ? "bg-blue-600 border-blue-600 text-white" : i < d.step ? "bg-emerald-50 dark:bg-emerald-900/30 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200" : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500"}">${i < d.step ? "✓ " : ""}${i + 1}. ${label}</span>`).join("")}</div>`;
+    h += `<div id="modal-scroll" class="flex-1 overflow-y-auto custom-scrollbar overscroll-contain pr-1 flex flex-col gap-3">`;
+    h += d.step === 0 ? annualRolloverStep0Html(d) : d.step === 1 ? annualRolloverStep1Html(d) : d.step === 2 ? annualRolloverStep2Html(d) : annualRolloverStep3Html(d);
+    h += `</div>`;
+    const canNext = d.step !== 0 || d.stashOk || d.fileSaved;
+    h += `<div class="mt-4 flex flex-wrap justify-between gap-2 shrink-0">
+        <button onclick="actions.annualRolloverCancel()" class="${annualRolloverBtnCls("plain")}">${d.step === 0 ? "キャンセル" : "中止する"}</button>
+        <div class="flex gap-2">
+            ${d.step > 0 ? `<button onclick="actions.annualRolloverGoStep(${d.step - 1})" class="${annualRolloverBtnCls("plain")}">戻る</button>` : ""}
+            ${d.step < 3 ? `<button onclick="actions.annualRolloverGoStep(${d.step + 1})" ${canNext ? "" : "disabled"} class="${annualRolloverBtnCls("primary")}">次へ進む</button>` : `<button onclick="actions.executeAnnualRollover()" class="${annualRolloverBtnCls("danger")}">年度更新を実行する</button>`}
+        </div>
+    </div>`;
+    showModal(h);
+    if (scrollTop) {
+      const sc = document.getElementById("modal-scroll");
+      if (sc)
+        sc.scrollTop = scrollTop;
+    }
+  }
+  function annualRolloverCompletionHtml(summary) {
+    const d = lastDiagnosis;
+    const unsetCount = d ? d.unset.length : 0;
+    let h = modalHeaderHtml(`\uD83C\uDF89 ${summary.toFiscalYear}年度への更新が完了しました`, "text-blue-900 dark:text-blue-300", true, true);
+    h += `<div class="flex flex-col gap-3">
+        <div class="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-3.5 text-xs font-bold text-slate-700 dark:text-slate-200 leading-relaxed">
+            <p>教員: 残る先生 ${summary.keptTeachers}名／外れた先生 ${summary.removedTeachers}名／加わった先生 ${summary.addedTeachers}名${summary.inheritedMaxHoursNames.length ? `（上限引き継ぎ ${summary.inheritedMaxHoursNames.length}名）` : ""}</p>
+            <p class="mt-1">担任 ${summary.homeroomsCleared}クラス分を未設定に戻し、専科担当 ${summary.specialistAssignmentsReset}件を未割当にしました。固定枠 ${summary.fixedTimesCleared}件${summary.ngTimesResetTeachers ? `、不可枠のある先生 ${summary.ngTimesResetTeachers}名分` : ""}をリセットしました。</p>
+            ${summary.orphanClassAssignmentsRemoved || summary.specialBlocksRemoved ? `<p class="mt-1">クラス数変更に伴い、対象外クラスの担当設定 ${summary.orphanClassAssignmentsRemoved}件と特殊授業 ${summary.specialBlocksRemoved}件を掃除しました。</p>` : ""}
+        </div>
+        ${annualRolloverWarningsHtml(summary.warnings)}
+        <p class="text-sm font-bold text-slate-700 dark:text-slate-200 leading-relaxed">次は担任と専科担当を設定してください。診断バーに未設定 ${unsetCount}件を案内しています${summary.anchorReviewNeeded ? "（回転アンカーの確認も含みます）" : ""}。設定がそろったら生成へ進めます。</p>
+        ${summary.globalBlockCount ? `<p class="text-[11px] font-bold text-amber-700 dark:text-amber-300 leading-relaxed">全校の固定不可枠 ${summary.globalBlockCount}枠を引き継いでいます。曜日・時限が新年度も同じかステップ2で確認してください。</p>` : ""}
+        <p class="text-[11px] font-bold text-slate-500 dark:text-slate-400 leading-relaxed">更新前（${summary.fromFiscalYear ?? ""}年度）へ戻す場合は、保存状態・履歴の保護枠「年度更新前」から復元できます。</p>
+    </div>`;
+    h += `<div class="mt-5 flex flex-wrap justify-end gap-2 shrink-0">
+        <button onclick="actions.annualRolloverOpenDiagnosis()" class="${annualRolloverBtnCls("plain")}">診断の詳細を見る</button>
+        ${summary.anchorReviewNeeded ? `<button onclick="actions.goToStep(1)" class="${annualRolloverBtnCls("plain")}">ステップ1でアンカー確認</button>` : ""}
+        <button onclick="actions.goToStep(6)" class="${annualRolloverBtnCls("primary")}">担任・担当を設定する</button>
+    </div>`;
+    return h;
+  }
   window.actions = {
     toggleDarkMode: () => {
       const h = document.documentElement;
@@ -5648,7 +6764,9 @@
       showModal(h);
     },
     appMenuSelect: (id) => {
-      if (id === "import-handover") {
+      if (id === "annual-rollover") {
+        actions.openAnnualRollover();
+      } else if (id === "import-handover") {
         actions.closeModal();
         actions.openImportModal();
       } else if (id === "restart-new") {
@@ -5685,6 +6803,219 @@
       render();
       actions.openElementaryPresetModal();
       showToast("新規やり直しを開始しました（リセット前の状態は自動バックアップに残しています）", "success");
+    },
+    openAnnualRollover: () => {
+      annualRolloverDraft = {
+        step: 0,
+        fiscalYear: annualRolloverFromYear() + 1,
+        grades: { ...state.grades || {} },
+        removeTeacherIds: [],
+        rosterMode: "diff",
+        manualAdds: [],
+        addPasteText: "",
+        replacePasteText: "",
+        addPastePreview: false,
+        replacePastePreview: false,
+        keepTeacherNgTimes: false,
+        stashOk: false,
+        stashError: "",
+        fileSaved: false
+      };
+      annualRolloverStash();
+      showAnnualRolloverWizard();
+    },
+    annualRolloverRetryStash: () => {
+      annualRolloverStash();
+      showAnnualRolloverWizard(true);
+    },
+    annualRolloverSaveHandoverFile: async () => {
+      const d = annualRolloverDraft;
+      if (!d)
+        return;
+      const fileName = buildHandoverFileName(state, new Date, state.unassigned?.length || 0);
+      const outcome = await exportFileAndNotify({
+        fileName,
+        content: JSON.stringify(serializeState(state)),
+        mimeType: "application/json",
+        label: "前年度の引き継ぎ用データ",
+        onSuccess: () => {
+          recordLastExport();
+        }
+      });
+      if (outcome.status === "shared" || outcome.status === "downloaded") {
+        d.fileSaved = true;
+        showAnnualRolloverWizard(true);
+      }
+    },
+    annualRolloverCancel: () => {
+      annualRolloverDraft = null;
+      actions.closeModal();
+      showToast("年度更新を中止しました（退避した保護枠は履歴に残しています）");
+    },
+    annualRolloverGoStep: (step) => {
+      const d = annualRolloverDraft;
+      if (!d)
+        return;
+      if (step > d.step) {
+        if (d.step === 0 && !d.stashOk && !d.fileSaved) {
+          showToast("先に保護枠への退避か、前年度の引き継ぎファイル保存をしてください", "error");
+          return;
+        }
+        if (d.step === 1 && !parseFiscalYear(d.fiscalYear)) {
+          showToast("新年度を1900〜2200の数値で入力してください", "error");
+          return;
+        }
+        if (d.step === 2 && d.rosterMode === "replace") {
+          const parsed = annualRolloverReplaceParsed();
+          if (parsed.rows.length === 0) {
+            d.replacePastePreview = true;
+            showAnnualRolloverWizard(true);
+            showToast("取り込める行がありません。貼り付け内容を確認してください", "error");
+            return;
+          }
+        }
+      }
+      d.step = Math.max(0, Math.min(3, step));
+      showAnnualRolloverWizard();
+    },
+    annualRolloverSetFiscalYear: (v) => {
+      const d = annualRolloverDraft;
+      if (!d)
+        return;
+      const year = parseFiscalYear(v);
+      if (year)
+        d.fiscalYear = year;
+      showAnnualRolloverWizard(true);
+    },
+    annualRolloverStepFiscalYear: (delta) => {
+      const d = annualRolloverDraft;
+      if (!d)
+        return;
+      d.fiscalYear = Math.max(1900, Math.min(2200, (parseInt(d.fiscalYear) || annualRolloverFromYear()) + delta));
+      showAnnualRolloverWizard(true);
+    },
+    annualRolloverSetGrade: (g, v) => {
+      const d = annualRolloverDraft;
+      if (!d)
+        return;
+      const n = parseInt(v);
+      if (Number.isFinite(n))
+        d.grades[g] = Math.max(0, Math.min(30, n));
+      showAnnualRolloverWizard(true);
+    },
+    annualRolloverStepGrade: (g, delta) => {
+      const d = annualRolloverDraft;
+      if (!d)
+        return;
+      d.grades[g] = Math.max(0, Math.min(30, (parseInt(d.grades[g]) || 0) + delta));
+      showAnnualRolloverWizard(true);
+    },
+    annualRolloverSetRosterMode: (mode) => {
+      const d = annualRolloverDraft;
+      if (!d)
+        return;
+      d.rosterMode = mode === "replace" ? "replace" : "diff";
+      showAnnualRolloverWizard(true);
+    },
+    annualRolloverToggleRemoveTeacher: (id, checked) => {
+      const d = annualRolloverDraft;
+      if (!d)
+        return;
+      d.removeTeacherIds = checked ? [...new Set([...d.removeTeacherIds, id])] : d.removeTeacherIds.filter((x) => x !== id);
+      showAnnualRolloverWizard(true);
+    },
+    annualRolloverAddManualTeacher: () => {
+      const d = annualRolloverDraft;
+      if (!d)
+        return;
+      const nameEl = document.getElementById("annual-rollover-new-name");
+      const maxEl = document.getElementById("annual-rollover-new-max");
+      const name = (nameEl?.value || "").replace(/[\s　]+/g, "");
+      if (!name) {
+        showToast("新任の先生の氏名を入力してください", "error");
+        nameEl?.focus();
+        return;
+      }
+      const maxHours = Math.max(1, Math.min(60, parseInt(maxEl?.value) || 24));
+      d.manualAdds.push({ name, maxHours });
+      showAnnualRolloverWizard(true);
+      setTimeout(() => document.getElementById("annual-rollover-new-name")?.focus(), 10);
+    },
+    annualRolloverRemoveManualAdd: (index) => {
+      const d = annualRolloverDraft;
+      if (!d)
+        return;
+      d.manualAdds.splice(index, 1);
+      showAnnualRolloverWizard(true);
+    },
+    annualRolloverUpdateAddPaste: (v) => {
+      if (annualRolloverDraft)
+        annualRolloverDraft.addPasteText = v;
+    },
+    annualRolloverUpdateReplacePaste: (v) => {
+      if (annualRolloverDraft)
+        annualRolloverDraft.replacePasteText = v;
+    },
+    annualRolloverPreviewAddPaste: () => {
+      const d = annualRolloverDraft;
+      if (!d)
+        return;
+      const ta = document.getElementById("annual-rollover-add-paste");
+      if (ta)
+        d.addPasteText = ta.value;
+      d.addPastePreview = true;
+      showAnnualRolloverWizard(true);
+    },
+    annualRolloverPreviewReplacePaste: () => {
+      const d = annualRolloverDraft;
+      if (!d)
+        return;
+      const ta = document.getElementById("annual-rollover-replace-paste");
+      if (ta)
+        d.replacePasteText = ta.value;
+      d.replacePastePreview = true;
+      showAnnualRolloverWizard(true);
+    },
+    annualRolloverSetKeepNg: (checked) => {
+      if (annualRolloverDraft)
+        annualRolloverDraft.keepTeacherNgTimes = !!checked;
+    },
+    executeAnnualRollover: () => {
+      const d = annualRolloverDraft;
+      if (!d)
+        return;
+      if (!d.stashOk && !d.fileSaved) {
+        showToast("保護枠への退避か引き継ぎファイル保存ができていないため実行できません", "error");
+        d.step = 0;
+        showAnnualRolloverWizard();
+        return;
+      }
+      let seq = 0;
+      const summary = applyAnnualRollover(state, {
+        fiscalYear: d.fiscalYear,
+        grades: d.grades,
+        removeTeacherIds: d.removeTeacherIds,
+        addTeachers: annualRolloverAdditions(),
+        replaceRosterRows: d.rosterMode === "replace" ? annualRolloverReplaceParsed().rows : null,
+        keepTeacherNgTimes: d.keepTeacherNgTimes,
+        idFactory: () => "t_" + Date.now() + "_" + seq++
+      });
+      annualRolloverDraft = null;
+      resetScheduleHistory();
+      lastAdjustNotice = "";
+      state.currentStep = 6;
+      render();
+      showModal(annualRolloverCompletionHtml(summary));
+      showToast(`${summary.toFiscalYear}年度への更新が完了しました`, "success");
+    },
+    annualRolloverOpenDiagnosis: () => {
+      actions.closeModal();
+      actions.openDiagnosisSheet();
+    },
+    confirmWeekPatternAnchors: () => {
+      delete state.weekPatternAnchorsNeedReview;
+      render();
+      showToast("回転アンカーを確認済みにしました", "success");
     },
     buildExpectedLessons: () => {
       let lessons = [];
@@ -6477,18 +7808,58 @@
     },
     openBackupHistory: () => {
       const generations = readBackupGenerations();
+      const model = saveStatusSheetModel({
+        autoSaveFailed,
+        preserveCorruptDraft,
+        saving: saveBadgeSaving,
+        lastSavedAt,
+        lastExportAt: readLastExportAt(),
+        now: new Date,
+        generationCount: generations.length,
+        backupUsageText: formatBackupUsage(generations)
+      });
       const fmt = (iso) => {
         const d = new Date(iso);
         if (isNaN(d.getTime()))
           return iso;
         return d.toLocaleString("ja-JP", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
       };
+      const row = (label, value, valueClass = "text-slate-800 dark:text-slate-100") => `<div class="flex items-baseline justify-between gap-3 py-1.5"><span class="text-[11px] font-black text-slate-500 dark:text-slate-400 shrink-0">${label}</span><span class="text-xs font-black text-right ${valueClass}">${value}</span></div>`;
       let h = modalHeaderHtml("\uD83D\uDD58 保存状態と自動バックアップ履歴", "text-blue-900 dark:text-blue-300", true, true);
       h += `<div id="modal-scroll" class="flex-1 overflow-y-auto custom-scrollbar overscroll-contain pr-1 flex flex-col gap-3">`;
-      h += `<div class="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-3 text-xs font-bold text-slate-600 dark:text-slate-300 leading-relaxed">
-            <span class="font-black text-slate-800 dark:text-slate-100">${esc(saveStatusLabel())}</span><br>
-            生成前・名簿取込前・ファイル読込前・手動保存時・標準セット読込前の節目で、直近8世代を自動退避しています（現在 ${esc(formatBackupUsage(generations))}）。保存容量が不足すると古い世代から自動で間引きます。復元するときは、現在の状態も先に退避します。
+      h += `<div class="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl px-3.5 py-2.5">
+            <div class="flex items-center gap-2 pb-1.5 border-b border-slate-200 dark:border-slate-700">
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-black border ${model.badge.kind === "failed" ? "bg-rose-600 text-white border-rose-700" : model.badge.kind === "handover-due" ? "bg-amber-50 dark:bg-amber-900/40 text-slate-700 dark:text-amber-100 border-amber-300 dark:border-amber-700" : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700"}">${saveBadgeInnerHtml(model.badge)}</span>
+                <span class="text-[11px] font-bold text-slate-500 dark:text-slate-400">データはこのブラウザ内に自動保存されています</span>
+            </div>
+            ${row("最終自動保存", esc(model.lastSavedText))}
+            ${row("前回の引き継ぎ保存", esc(model.handoverText), model.handoverDue ? "text-amber-700 dark:text-amber-300" : "text-slate-800 dark:text-slate-100")}
+            ${row("自動バックアップ", esc(model.generationsText))}
         </div>`;
+      if (model.failureSteps.length > 0) {
+        h += `<div class="bg-rose-50 dark:bg-rose-900/20 border border-rose-200 dark:border-rose-800 rounded-2xl p-3.5" role="alert">
+                <p class="text-sm font-black text-rose-800 dark:text-rose-200">⚠️ 自動保存できていません</p>
+                <p class="text-xs font-bold text-rose-700 dark:text-rose-300 leading-relaxed mt-1">保存容量不足の可能性があります。次の順で対処してください。</p>
+                <div class="flex flex-col gap-2.5 mt-3">`;
+        for (const step of model.failureSteps) {
+          const btn = step.action === "handover" ? `<button onclick="actions.startExportData()" class="shrink-0 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">引き継ぎファイルを保存</button>` : `<button onclick="actions.deleteOldestBackupGeneration(true)" ${generations.length === 0 ? "disabled" : ""} class="shrink-0 px-3.5 py-2 bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200 rounded-xl text-xs font-black shadow-sm transition-[background-color,scale,opacity] duration-150 ease-out enabled:active:scale-[0.96] disabled:opacity-40 disabled:cursor-not-allowed">最も古い世代を削除</button>`;
+          h += `<div class="flex items-start gap-2.5">
+                    <span aria-hidden="true" class="shrink-0 w-5 h-5 rounded-full bg-rose-600 text-white text-[11px] font-black flex items-center justify-center mt-0.5">${step.order}</span>
+                    <div class="flex-1 min-w-0">
+                        <p class="text-xs font-black text-rose-900 dark:text-rose-100">${esc(step.title)}</p>
+                        <p class="text-[11px] font-bold text-rose-700 dark:text-rose-300 leading-relaxed mt-0.5">${esc(step.detail)}${step.action === "delete-oldest" && generations.length === 0 ? "（削除できる自動バックアップはありません）" : ""}</p>
+                    </div>
+                    ${btn}
+                </div>`;
+        }
+        h += `</div></div>`;
+      } else {
+        h += `<div class="${model.handoverDue ? "bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800" : "bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800"} border rounded-2xl p-3.5 flex flex-wrap items-center gap-3">
+                <p class="flex-1 min-w-[220px] text-xs font-bold ${model.handoverDue ? "text-amber-900 dark:text-amber-100" : "text-emerald-900 dark:text-emerald-100"} leading-relaxed">${model.handoverDue ? "引き継ぎファイルの保存から日が空いています。ブラウザのデータが消えると時間割も失われるため、引き継ぎ用データ保存をおすすめします。" : "年度末の引き継ぎや別端末への移動には、引き継ぎファイル（JSON）を使ってください。"}</p>
+                <button onclick="actions.startExportData()" class="shrink-0 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">\uD83D\uDCBE 引き継ぎ用データ保存</button>
+            </div>`;
+      }
+      h += `<p class="text-[11px] font-bold text-slate-500 dark:text-slate-400 leading-relaxed px-0.5">生成前・名簿取込前・ファイル読込前・手動保存時・標準セット読込前の節目で、直近8世代を自動退避しています。年度更新前の退避1件は保護枠として、自動間引きの対象外に残ります。保存容量が不足すると古い通常世代から自動で間引きます。復元するときは、現在の状態も先に退避します。</p>`;
       if (generations.length === 0) {
         h += `<div class="text-center text-slate-400 dark:text-slate-500 font-black text-sm py-8">まだ自動バックアップはありません<br><span class="text-[11px] font-bold">生成・名簿取込・ファイル読込・手動保存・標準セット読込の節目で自動退避されます</span></div>`;
       } else {
@@ -6498,15 +7869,24 @@
           const hasSchedule = !!(g.data?.generatedSchedule && Object.keys(g.data.generatedSchedule).length > 0);
           return `<div class="flex items-center gap-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-3 shadow-sm">
                     <div class="flex-1 min-w-0">
-                        <div class="text-sm font-black text-slate-800 dark:text-slate-100">${esc(fmt(g.savedAt))} <span class="ml-1 text-[10px] font-black text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/40 border border-blue-200 dark:border-blue-800 rounded-full px-2 py-0.5">${esc(BACKUP_REASON_LABELS[g.reason] || g.reason)}</span></div>
+                        <div class="text-sm font-black text-slate-800 dark:text-slate-100">${esc(fmt(g.savedAt))} <span class="ml-1 text-[10px] font-black text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/40 border border-blue-200 dark:border-blue-800 rounded-full px-2 py-0.5">${esc(BACKUP_REASON_LABELS[g.reason] || g.reason)}</span>${g.protected ? '<span class="ml-1 text-[10px] font-black text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-900/40 border border-amber-300 dark:border-amber-700 rounded-full px-2 py-0.5">\uD83D\uDD12 保護枠</span>' : ""}</div>
                         <div class="text-[11px] font-bold text-slate-500 dark:text-slate-400 mt-0.5">教員${teacherCount}名・${classCount}クラス・時間割${hasSchedule ? "あり" : "なし"}</div>
                     </div>
-                    <button onclick="actions.deleteBackupGeneration('${escJs(g.id)}')" aria-label="この自動バックアップを削除" class="shrink-0 px-2.5 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-300 rounded-xl text-xs font-black transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">削除</button>
+                    <button onclick="actions.${g.protected ? "confirmDeleteProtectedBackup" : "deleteBackupGeneration"}('${escJs(g.id)}')" aria-label="この自動バックアップを削除" class="shrink-0 px-2.5 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-300 rounded-xl text-xs font-black transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">削除</button>
                     <button onclick="actions.confirmRestoreBackup('${escJs(g.id)}')" class="shrink-0 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-black shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">復元する</button>
                 </div>`;
         }).join("");
       }
       h += `</div><div class="mt-4 flex justify-end shrink-0"><button onclick="actions.closeModal()" class="px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">閉じる</button></div>`;
+      showModal(h);
+    },
+    confirmDeleteProtectedBackup: (id) => {
+      let h = modalHeaderHtml("\uD83D\uDD12 保護枠の自動バックアップを削除", "text-amber-700 dark:text-amber-300", true, true);
+      h += `<p class="text-sm font-bold text-slate-700 dark:text-slate-200 leading-relaxed">これは年度更新前の状態を残す保護枠です。削除すると、年度更新前へは自動バックアップから戻れなくなります（引き継ぎファイルを保存してあれば、そちらから戻せます）。</p>`;
+      h += `<div class="mt-5 flex flex-wrap justify-end gap-2 shrink-0">
+            <button onclick="actions.openBackupHistory()" class="px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">戻る</button>
+            <button onclick="actions.deleteBackupGeneration('${escJs(id)}')" class="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-black text-sm shadow-md transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">削除する</button>
+        </div>`;
       showModal(h);
     },
     deleteBackupGeneration: (id) => {
@@ -6516,11 +7896,54 @@
           localStorage.setItem(STORAGE_KEY_BACKUP_GENERATIONS, JSON.stringify(next));
         else
           localStorage.removeItem(STORAGE_KEY_BACKUP_GENERATIONS);
-        showToast("自動バックアップを削除しました", "success");
+        const wasFailed = autoSaveFailed;
+        if (wasFailed && autoSaveDraft()) {
+          showToast("自動バックアップを削除し、自動保存できるようになりました", "success");
+        } else if (wasFailed) {
+          showToast("自動バックアップを削除しましたが、まだ自動保存できません。引き継ぎファイルを保存してください", "error");
+        } else {
+          showToast("自動バックアップを削除しました", "success");
+        }
       } catch (e) {
         showToast("削除に失敗しました", "error");
       }
+      updateSaveBadge();
       actions.openBackupHistory();
+    },
+    deleteOldestBackupGeneration: (fromSheet) => {
+      const generations = readBackupGenerations();
+      let oldest = -1;
+      for (let i = generations.length - 1;i >= 0; i--) {
+        if (!generations[i].protected) {
+          oldest = i;
+          break;
+        }
+      }
+      if (oldest < 0) {
+        showToast(generations.length === 0 ? "削除できる自動バックアップがありません。引き継ぎファイルを保存してください" : "削除できる通常の自動バックアップがありません（保護枠は残しています）。引き継ぎファイルを保存してください", "error");
+        return;
+      }
+      const next = generations.filter((_, i) => i !== oldest);
+      try {
+        if (next.length > 0)
+          localStorage.setItem(STORAGE_KEY_BACKUP_GENERATIONS, JSON.stringify(next));
+        else
+          localStorage.removeItem(STORAGE_KEY_BACKUP_GENERATIONS);
+      } catch (e) {
+        showToast("削除に失敗しました。引き継ぎファイルを保存してください", "error");
+        return;
+      }
+      const wasFailed = autoSaveFailed;
+      if (wasFailed && autoSaveDraft()) {
+        showToast("最も古い自動バックアップを削除し、自動保存できるようになりました", "success");
+      } else if (wasFailed) {
+        showToast("最も古い自動バックアップを削除しましたが、まだ自動保存できません。引き継ぎファイルを保存してください", "error");
+      } else {
+        showToast("最も古い自動バックアップを削除しました", "success");
+      }
+      updateSaveBadge();
+      if (fromSheet)
+        actions.openBackupHistory();
     },
     confirmRestoreBackup: (id) => {
       const generation = findBackupGeneration(readBackupGenerations(), id);
@@ -7851,6 +9274,78 @@
       validateSchedule();
       render();
       showToast(displaced.length > 0 ? `全パターンを揃えました（${displaced.length}件が未配置トレイへ移りました）` : "全パターンを揃えました", "success");
+    },
+    updateInquiryDraft: (field, value) => {
+      if (field !== "name" && field !== "message")
+        return;
+      inquiryDraft[field] = String(value ?? "");
+      if (inquiryErrors[field]) {
+        inquiryErrors = { ...inquiryErrors, [field]: undefined };
+        const el = document.getElementById(`inquiry-${field}-error`);
+        if (el)
+          el.remove();
+      }
+    },
+    submitInquiry: () => {
+      const nameEl = document.getElementById("inquiry-name");
+      const messageEl = document.getElementById("inquiry-message");
+      inquiryDraft = {
+        name: nameEl ? nameEl.value : inquiryDraft.name,
+        message: messageEl ? messageEl.value : inquiryDraft.message
+      };
+      const result = addInquiry(state, inquiryDraft);
+      if (!result.ok) {
+        inquiryErrors = result.errors;
+        inquiryNotice = "";
+        render();
+        const focusId = result.errors.name ? "inquiry-name" : result.errors.message ? "inquiry-message" : null;
+        if (focusId)
+          setTimeout(() => {
+            const el = document.getElementById(focusId);
+            if (el)
+              el.focus();
+          }, 60);
+        return;
+      }
+      inquiryErrors = {};
+      inquiryDraft = { name: result.inquiry.name, message: "" };
+      inquiryNotice = "送信しました。この端末内に保存されています。";
+      pendingDeleteInquiryId = null;
+      render();
+      showToast("お問い合わせを送信しました（この端末内に保存）", "success");
+    },
+    confirmDeleteInquiry: (id) => {
+      pendingDeleteInquiryId = id;
+      render();
+    },
+    cancelDeleteInquiry: () => {
+      pendingDeleteInquiryId = null;
+      render();
+    },
+    deleteInquiry: (id) => {
+      if (removeInquiry(state, id)) {
+        inquiryNotice = "";
+        showToast("お問い合わせを削除しました", "success");
+      }
+      pendingDeleteInquiryId = null;
+      render();
+    },
+    setFiscalYear: (v) => {
+      const year = parseFiscalYear(v);
+      if (year === null) {
+        showToast("年度は1900〜2200の数値で入力してください", "error");
+        render();
+        return;
+      }
+      if (year !== state.fiscalYear) {
+        state.fiscalYear = year;
+        showToast(`${year}年度に設定しました`, "success");
+      }
+      render();
+    },
+    adjustFiscalYear: (d) => {
+      const year = (parseFiscalYear(state.fiscalYear) ?? currentFiscalYear()) + (parseInt(d) || 0);
+      actions.setFiscalYear(year);
     },
     updateGrade: (g, d) => {
       state.grades[g] = Math.max(0, (parseInt(state.grades[g]) || 0) + d);

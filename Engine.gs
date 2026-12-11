@@ -1,5 +1,5 @@
 /**
- * 時間割NAVI Ver 17.9.0 (GAS版) — サーバー純粋モジュール一式。
+ * 時間割NAVI Ver 17.10.0 (GAS版) — サーバー純粋モジュール一式。
  * スペース版 server/src/engine/ と validation.ts を単一ソースとして
  * build/build.mjs でバンドル生成したファイル。直接編集しないこと。
  * 公開関数は globalThis.__TT 経由（generateSchedule / buildExportSheets /
@@ -319,6 +319,30 @@
     if (!pid)
       return true;
     return patternId === undefined ? true : pid === patternId;
+  }
+
+  // ../../ts-spaces/smart-timetable/server/src/engine/fiscalYear.ts
+  var FISCAL_YEAR_MIN = 1900;
+  var FISCAL_YEAR_MAX = 2200;
+  function parseFiscalYear(value) {
+    let n;
+    if (typeof value === "number") {
+      n = value;
+    } else if (typeof value === "string") {
+      const normalized = value.trim().replace(/[０-９]/g, (c) => String(c.charCodeAt(0) - 65296)).replace(/年度$/, "").trim();
+      if (!/^\d+$/.test(normalized))
+        return null;
+      n = parseInt(normalized, 10);
+    } else {
+      return null;
+    }
+    if (!Number.isInteger(n) || n < FISCAL_YEAR_MIN || n > FISCAL_YEAR_MAX)
+      return null;
+    return n;
+  }
+  function formatFiscalYear(value) {
+    const year = parseFiscalYear(value);
+    return year === null ? "" : `${year}年度`;
   }
   // ../../ts-spaces/smart-timetable/server/src/engine/coordinate.ts
   var INTENT_TAGS = ["normal", "exchange", "tt", "expansion", "whole-grade"];
@@ -2591,7 +2615,7 @@
       });
     });
     let gridValues = [];
-    let headerRow = ["教科 \\ クラス", ...classes, "合計"];
+    let headerRow = [formatFiscalYear(data?.fiscalYear) || "教科 \\ クラス", ...classes, "合計"];
     gridValues.push(headerRow);
     subjects.forEach((sub) => {
       let row = [sub];
@@ -2649,7 +2673,7 @@
     }
     const totalCols = 1 + DAYS.length * PERIODS.length;
     const totalRows = rows.length + 2;
-    let headerRow1 = ["軸 \\ 曜日"];
+    let headerRow1 = [formatFiscalYear(data?.fiscalYear) || "軸 \\ 曜日"];
     let headerRow2 = ["時限"];
     DAYS.forEach((d) => {
       for (let i = 0;i < PERIODS.length; i++)
@@ -2741,7 +2765,10 @@ ${subT}`;
     }
     let currentRow = 1;
     items.forEach((item) => {
+      const fiscalLabel = formatFiscalYear(data?.fiscalYear);
       let title = type === "class" ? `${item} 時間割` : `${item.name} 先生 時間割`;
+      if (fiscalLabel)
+        title = `${fiscalLabel} ${title}`;
       let targetId = type === "class" ? item : item.id;
       let totalCols = DAYS.length + 1;
       if (type === "class")
@@ -3463,6 +3490,7 @@ ${subT}`;
       version: HOKYO_LINK_VERSION,
       exportedAt: options.exportedAt || new Date().toISOString(),
       source: { app: "時間割NAVI（旧Smart TimeTable）", appVersion: options.appVersion },
+      fiscalYear: parseFiscalYear(state.fiscalYear),
       classes,
       grades: state.grades || {},
       teachers,
