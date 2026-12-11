@@ -18,17 +18,22 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .lesson-cell { @apply select-none; -webkit-user-drag: none; }
 }
 </style><style>
-/* スペース版 theme.css からの追加分（v17.14.0） */
+/* スペース版 theme.css からの追加分（v17.15.0） */
 .custom-scrollbar { overscroll-behavior: contain; }
 /* 統合ボトムバー（第6弾・順序3）: 高さ52pxの1段。文字入力で
    キーボードが開いた際は自動退避して入力領域を邪魔しない。 */
 #bottom-bar { max-height: 52px; opacity: 1; overflow: hidden; transition-property: max-height, opacity, margin, padding; transition-duration: 200ms; transition-timing-function: ease-out; }
 #bottom-bar.bottom-bar-retreated { max-height: 0; opacity: 0; margin-top: 0; padding-top: 0; border-top-width: 0; pointer-events: none; }
 /* 作業カード（第6弾・順序3）: 旧ステップ画面部品の内側スクロールは
-   カード内では解除し、メインのスクロール1本に寄せる。
-   ダッシュボードだけは固定高さで内側スクロール。 */
+   カード内では解除し、メインのスクロール1本に寄せる（スクロール
+   戻り対策と両立）。ダッシュボードだけは固定高さで内側スクロール。 */
 .step-layout section.work-card { flex: none; }
-.work-card-body > div { height: auto; max-height: none; }
+/* ダッシュボードは固定高さで内側スクロールするので、高さ解除の
+   対象から外す（v17.14.1）。以前はこの解除ルールが詳細度で
+   .dashboard-wrap の高さ指定に勝ち、高さが内容依存になって
+   全体一覧の表内部に縦スクロールが生まれず、overscroll の
+   閉じ込めでページ側へも連鎖しなかった。 */
+.work-card-body > div:not(.dashboard-wrap) { height: auto; max-height: none; }
 .work-card-body > div:not(.dashboard-wrap) { min-height: max-content; }
 .work-card-body > div:not(.dashboard-wrap) > div { flex: 0 0 auto; min-height: max-content; }
 #step9-table-scroll { flex: none; height: min(50dvh, 420px); max-height: 50dvh; }
@@ -37,6 +42,10 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .lesson-cell { min-width: 0; }
 .work-card-body > div.overflow-y-auto, .work-card-body > div.overflow-auto { overflow: visible; }
 .dashboard-wrap { height: min(76dvh, 900px); min-height: 420px; display: flex; flex-direction: column; }
+/* 作業カード内でも固定高さが必ず効くよう詳細度を上げる（v17.14.1）。
+   高さが確定して初めて、全体一覧・個別表示の表内部に
+   縦スクロールが生まれる。 */
+.work-card-body > div.dashboard-wrap { height: min(76dvh, 900px); max-height: min(76dvh, 900px); }
 .dashboard-wrap > div { height: 100%; flex: 1; min-height: 0; }
 .step-aside .grid { grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 768px) and (max-width: 1023px) {
@@ -92,7 +101,22 @@ body input:not([type="checkbox"], [type="radio"], [type="color"]) { min-height: 
 /* 俯瞰: 行の高さを確保して、スマホでもコマを押し分けられるように
    する（表が画面より高くなれば縦スクロール、見出しは固定）。 */
 #step10-birdeye-scroll tbody td { height: 44px; }
-#step10-matrix-scroll, #step10-birdeye-scroll { overscroll-behavior: contain; }
+/* 全体一覧も行の高さを確保する（空きコマだけの行が潰れて
+   表全体の高さが縮むのを防ぎ、押し分けもできるようにする）。 */
+#step10-matrix-scroll tbody td { height: 44px; }
+/* 俯瞰の表は画面いっぱいに広げつつ、クラス数が多くて入り切らない
+   ときは表の高さが内容分まで伸びて縦スクロールする。
+   height:100% 固定だと端末によっては行が圧縮されて
+   最後のクラスまで届かないため、min-height で受ける（v17.14.1）。 */
+#step10-birdeye-scroll > table { min-height: 100%; }
+/* 全体一覧・俯瞰・個別表示のスクロール領域（v17.14.1）:
+   縦横どちらのスワイプも表内部で受け、ページ全体のスクロールと
+   競合させない。見出し行・列の固定は各表の sticky 指定のまま。 */
+#step10-matrix-scroll, #step10-birdeye-scroll, #step10-indiv-scroll {
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
+}
 @media (max-width: 1023px) {
   /* 俯瞰の操作バーは折り返して、閉じるボタンが画面外へ出ない。
      折り返しで高くなりすぎる場合はバー内だけスクロールする。 */
@@ -105,6 +129,7 @@ body input:not([type="checkbox"], [type="radio"], [type="color"]) { min-height: 
   #bottom-bar { height: 44px; max-height: 44px; margin-top: 4px; padding-top: 4px; }
   #bottom-bar.bottom-bar-retreated { max-height: 0; margin-top: 0; padding-top: 0; }
   .dashboard-wrap { height: calc(100dvh - 168px); min-height: 0; }
+  .work-card-body > div.dashboard-wrap { height: calc(100dvh - 168px); max-height: calc(100dvh - 168px); }
   .dash-tray { height: 72px; }
   .bird-eye-header { max-height: 38dvh; }
 }
