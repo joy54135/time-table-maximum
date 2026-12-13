@@ -1,4 +1,4 @@
-<!-- 時間割NAVI Ver 17.19.0 (GAS版) クライアント一式。
+<!-- 時間割NAVI Ver 17.20.0 (GAS版) クライアント一式。
      スペース版 client/src/legacy.ts と純粋モジュール群を単一ソースとして
      build/build.mjs でバンドル生成したファイル。直接編集しないこと。
      画面・操作・文言はスペース版と同一。サーバー呼び出しは
@@ -512,6 +512,12 @@
       description: "明るい表示と暗い表示を切り替えます。現行・A・Bで使えます（C 濃紺のプロ風は常に濃紺です）。"
     },
     {
+      id: "update-history",
+      group: "設定",
+      label: "\uD83D\uDCDC アップデート履歴",
+      description: "これまでのアプリの更新内容を一覧で確認できます。"
+    },
+    {
       id: "screen-guide",
       group: "その他",
       label: "\uD83E\uDDED 画面構成ガイド",
@@ -530,6 +536,33 @@
       description: "現在の設定を全リセットして、プリセット選択から作り直します。リセット前の状態は自動バックアップへ退避されます。",
       destructive: true
     }
+  ];
+  var UPDATE_HISTORY = [
+    { version: "17.20.0", summary: "★ メジャーアップデート：生成エンジンを作り直し、未配置0・違反0を実現。ドライブ自動保存など17.19.4〜17.19.8の変更をまとめて反映。保存した時間割データはそのまま使える。" },
+    { version: "17.19.8", summary: "☰メニュー「設定」に「\uD83D\uDCDC アップデート履歴」を追加。これまでの更新内容を一覧で確認できる（時間割データの「バージョン履歴」とは別）。" },
+    { version: "17.19.7", summary: "予約枠の同日重複を双方向で回避し、seed 42の厳守違反を根治。外側ループは未配置0・違反0のときだけ終了。データBは10/10・未配置0・違反0。" },
+    { version: "17.19.4", summary: "生成エンジンにO(1)占有インデックスとMRV初期配置＋SWO学習付きマルチスタートを追加。データAは10/10・未配置0。" },
+    { version: "17.19.3", summary: "同日重複を自動上限（週時数÷登校日数の切り上げ）に変更。上限を超える分だけ減点。" },
+    { version: "17.19.2", summary: "生成エンジンのバグ修正（特別教室の定員無視、厳格ルールの事前チェック、デッドゾーン、penaltyMap廃止とクールダウン、乱数の統一、複数クラス授業の時限上限）。" },
+    { version: "17.19.1", summary: "生成エンジンに診断ログと最良スナップショットを追加。" },
+    { version: "17.19.0", summary: "スペース版17.18.1をGAS版へ反映し、両版17.19.0に統一。" },
+    { version: "17.18.1", summary: "ドライブ自動保存（案A）。変更から5秒後に、変わったときだけ裏側で保存。起動時の比較と競合時の3択、毎日のバックアップ60日分。" },
+    { version: "17.18.0", summary: "スペース版17.17.1〜19をGAS版へ反映し、両版17.18.0に統一。" },
+    { version: "17.17.19", summary: "バージョン履歴の保存失敗を修正。容量不足のときに古い世代バックアップを間引いて再試行。" },
+    { version: "17.17.18", summary: "保存の入口をメニュー「保存」1か所にまとめた。" },
+    { version: "17.17.17", summary: "メモつきバージョン履歴（最大30件、ワンタップで戻る）と学年ごとの担当表、標準時数・過不足、施設使用量チェック、作成前点検を追加。" },
+    { version: "17.17.16", summary: "駒のステータスのダイアログを「閉じる」だけにし、駒の削除に確認ダイアログを追加。ピン留め・固定枠のコマは削除できない。Undoの欠陥を修正。" },
+    { version: "17.17.15", summary: "コマをタップしても入れ替え支援カードが自動で出ないようにし、「入替支援」ボタンを追加。入れ替え支援は下からスライドするシートで表示。" },
+    { version: "17.17.13", summary: "俯瞰のコマを全体一覧と同じ角ばった形にし、ステップ6のスクロールを軽量化。" },
+    { version: "17.17.12", summary: "コマの高さの段を変更し「全コマ表示」ボタンを追加。俯瞰に未配置トレイとハイライトを追加。ALT区分とステップ5・6・7への分け方。" },
+    { version: "17.17.11", summary: "コマの幅・高さを独立切替。フォント8〜16px、教科名最大4文字。個別・俯瞰にも同じ表示設定。" },
+    { version: "17.17.10", summary: "フォントを変えてもコマサイズが変わらないよう行・セル・中身の3層を固定。コマ幅は全コマ同一。" },
+    { version: "17.17.9", summary: "フォントサイズを変えてもコマサイズが変わらないよう連動を断った（全体一覧のみ）。" },
+    { version: "17.17.8", summary: "文字の大きさをコマのサイズのみに切り離し、全体一覧に「表示」パネルを追加。" },
+    { version: "17.17.7", summary: "全体一覧だけメーカー風マトリクスにし、文字の大きさ切替（小・中・大、既定は中）を追加。" },
+    { version: "17.17.6", summary: "生成と調整画面の操作部を整理。" },
+    { version: "17.17.5", summary: "教科と教室をタイル化し、全体一覧の表示域を拡大。俯瞰をフルスクリーンに。" },
+    { version: "17.17.4", summary: "Impeccable指摘1〜5に対応し、全体一覧の全クラス表示問題を修正。" }
   ];
   var SAVE_HUB_ITEMS = [
     {
@@ -3657,6 +3690,23 @@
         t.maxHours = summary.maxHours;
     });
     return summary;
+  }
+
+  // ../../ts-spaces/smart-timetable/server/src/engine/validator.ts
+  function calcSameDayLimit(state, subjectName, classId) {
+    const grade = String(classId || "").split("-")[0] ?? "";
+    const subj = (state?.subjects || []).find((s) => s.name === subjectName);
+    const weekly = subj?.stdHours?.[grade];
+    if (typeof weekly !== "number" || weekly <= 0)
+      return 1;
+    const periods = state?.periods?.[grade];
+    let days = 0;
+    if (periods) {
+      days = Object.values(periods).filter((n) => (parseInt(n, 10) || 0) > 0).length;
+    }
+    if (days <= 0)
+      days = 5;
+    return Math.max(1, Math.ceil(weekly / days));
   }
   // ../../ts-spaces/smart-timetable/server/src/engine/utils.ts
   function getDynamicDaysAndPeriods(state) {
@@ -7427,7 +7477,7 @@
       return false;
     }
   }
-  var DRIVE_APP_VERSION = "17.19.0";
+  var DRIVE_APP_VERSION = "17.20.0";
   function isGasEnvironment() {
     return typeof google !== "undefined" && !!(google.script && google.script.run);
   }
@@ -8900,7 +8950,7 @@
   }
   function buildHokyoLinkData() {
     ensurePatternBoard();
-    return buildHokyoLinkDataFromState(state, { appVersion: "17.19.0" });
+    return buildHokyoLinkDataFromState(state, { appVersion: "17.20.0" });
   }
   function findLessonById(id) {
     if (state.generatedSchedule) {
@@ -8965,7 +9015,7 @@
           }
         });
       });
-      if (sameDay.length > 0) {
+      if (sameDay.length >= calcSameDayLimit(state, movingLesson.subject, targetCls)) {
         status = "warning";
         msgs.push("同日重複");
       }
@@ -9227,7 +9277,7 @@
         Object.keys(dailyCls[d][c]).forEach((s) => {
           const items = dailyCls[d][c][s];
           const uniqueIds = new Set(items.map((x) => x.lesson.id));
-          if (uniqueIds.size > 1) {
+          if (uniqueIds.size > calcSameDayLimit(state, s, c)) {
             items.forEach((item) => {
               const l = item.lesson;
               if (!state.violations[l.id])
@@ -11517,6 +11567,20 @@
         </div>`;
       showModal(h);
     },
+    openUpdateHistory: () => {
+      let h = modalHeaderHtml("\uD83D\uDCDC アップデート履歴", "text-slate-800 dark:text-slate-100", true, true);
+      h += `<p class="text-xs font-bold text-slate-600 dark:text-slate-300 leading-relaxed mb-3">アプリの更新内容の一覧です。時間割データの「バージョン履歴」とは別です。</p>`;
+      h += `<div tabindex="0" aria-label="アップデート履歴一覧" class="flex flex-col gap-2 flex-1 overflow-y-auto custom-scrollbar overscroll-contain min-h-0 pr-1 rounded-2xl focus-visible:outline-2 focus-visible:outline-blue-500 focus-visible:outline-offset-2">` + UPDATE_HISTORY.map((item) => `
+            <div class="border border-slate-200 dark:border-slate-700 rounded-2xl p-3 bg-slate-50 dark:bg-slate-800">
+                <h3 class="font-black text-sm text-slate-800 dark:text-slate-100 m-0">Ver ${esc(item.version)}</h3>
+                <p class="text-xs font-bold text-slate-500 dark:text-slate-400 leading-relaxed mt-1">${esc(item.summary)}</p>
+            </div>`).join("") + `</div>`;
+      h += `<div class="mt-4 flex flex-wrap justify-end gap-2 shrink-0">
+            <button onclick="actions.openAppMenu()" class="px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">メニューに戻る</button>
+            <button onclick="actions.closeModal()" class="px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">閉じる</button>
+        </div>`;
+      showModal(h);
+    },
     toggleDarkMode: () => {
       const h = document.documentElement;
       h.classList.add("tt-theme-switching");
@@ -11624,6 +11688,8 @@
         actions.openScreenGuide();
       } else if (id === "display-theme") {
         actions.openThemeSettings();
+      } else if (id === "update-history") {
+        actions.openUpdateHistory();
       } else if (id === "dark-mode") {
         actions.toggleDarkMode();
         actions.openAppMenu();

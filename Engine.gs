@@ -1,5 +1,5 @@
 /**
- * 時間割NAVI Ver 17.19.0 (GAS版) — サーバー純粋モジュール一式。
+ * 時間割NAVI Ver 17.20.0 (GAS版) — サーバー純粋モジュール一式。
  * スペース版 server/src/engine/ と validation.ts を単一ソースとして
  * build/build.mjs でバンドル生成したファイル。直接編集しないこと。
  * 公開関数は globalThis.__TT 経由（generateSchedule / buildExportSheets /
@@ -35,26 +35,48 @@
     });
     return excess;
   }
-  function checkStrictRules(lesson, day, period, schedule, _state, rules, pLevels, PERIODS) {
+  function calcSameDayLimit(state, subjectName, classId) {
+    const grade = String(classId || "").split("-")[0] ?? "";
+    const subj = (state?.subjects || []).find((s) => s.name === subjectName);
+    const weekly = subj?.stdHours?.[grade];
+    if (typeof weekly !== "number" || weekly <= 0)
+      return 1;
+    const periods = state?.periods?.[grade];
+    let days = 0;
+    if (periods) {
+      days = Object.values(periods).filter((n) => (parseInt(n, 10) || 0) > 0).length;
+    }
+    if (days <= 0)
+      days = 5;
+    return Math.max(1, Math.ceil(weekly / days));
+  }
+  function countSameSubjectOnDay(lesson, day, period, schedule, target, PERIODS) {
+    let count = 0;
+    PERIODS.forEach((p) => {
+      if (p === period)
+        return;
+      const ls = schedule[day]?.[p];
+      if (ls) {
+        ls.forEach((l) => {
+          if (l.id !== lesson.id && l.subject === lesson.subject && (l.targets || []).includes(target))
+            count++;
+        });
+      }
+    });
+    return count;
+  }
+  function checkStrictRules(lesson, day, period, schedule, state, rules, pLevels, PERIODS) {
     if (!rules)
       return { valid: true };
     const isStrict = (key) => pLevels[key] === "high";
     if (isStrict("limitOneSubjectPerDayStrict") && rules.limitOneSubjectPerDayStrict) {
       if (!lesson.isSpecialist) {
-        let count = 0;
-        PERIODS.forEach((p) => {
-          if (p === period)
-            return;
-          const ls = schedule[day]?.[p];
-          if (ls) {
-            ls.forEach((l) => {
-              if (l.id !== lesson.id && l.subject === lesson.subject && l.targets.some((t) => lesson.targets.includes(t)))
-                count++;
-            });
+        for (const target of lesson.targets || []) {
+          const limit = calcSameDayLimit(state, lesson.subject, target);
+          if (countSameSubjectOnDay(lesson, day, period, schedule, target, PERIODS) >= limit) {
+            return { valid: false, reason: "同日重複" };
           }
-        });
-        if (count > 0)
-          return { valid: false, reason: "同日重複" };
+        }
       }
     }
     if (isStrict("exclusivePairs") && rules.exclusivePairs?.length > 0) {
@@ -94,16 +116,13 @@
     const isEffort = (key) => pLevels[key] === "low";
     const isStrict = (key) => pLevels[key] === "high";
     if (isEffort("limitOneSubjectPerDayStrict") && rules.limitOneSubjectPerDayStrict && !lesson.isSpecialist) {
-      let count = 0;
-      PERIODS.forEach((p) => {
-        if (p === period)
-          return;
-        const ls = schedule[day]?.[p];
-        if (ls && ls.some((l) => l.id !== lesson.id && l.subject === lesson.subject && l.targets.some((t) => lesson.targets.includes(t))))
-          count++;
-      });
-      if (count > 0)
-        penalty += 500;
+      for (const target of lesson.targets || []) {
+        const limit = calcSameDayLimit(state, lesson.subject, target);
+        const count = countSameSubjectOnDay(lesson, day, period, schedule, target, PERIODS);
+        const excess = count + 1 - limit;
+        if (excess > 0)
+          penalty += 500 * excess;
+      }
     }
     if (isEffort("exclusivePairs") && rules.exclusivePairs?.length > 0) {
       for (const r of rules.exclusivePairs) {
@@ -260,15 +279,6 @@
     const DAYS = Array.from(daysSet).length > 0 ? Array.from(daysSet) : ["月", "火", "水", "木", "金"];
     const PERIODS = Array.from({ length: maxP > 0 ? maxP : 6 }, (_, i) => i + 1);
     return { DAYS, PERIODS };
-  }
-  function removeLesson(lesson, schedule) {
-    Object.keys(schedule).forEach((d) => {
-      Object.keys(schedule[d]).forEach((p) => {
-        if (schedule[d] && schedule[d][p]) {
-          schedule[d][p] = schedule[d][p].filter((l) => l.id !== lesson.id);
-        }
-      });
-    });
   }
 
   // ../../ts-spaces/smart-timetable/server/src/engine/weekPatterns.ts
@@ -1192,6 +1202,124 @@
     });
     return violations;
   }
+  function subjectIdOfLesson(state, lesson) {
+    if (lesson?.subjectId)
+      return String(lesson.subjectId);
+    const byName = (state?.subjects || []).find((s) => s.name === lesson?.subject);
+    return byName ? String(byName.id) : undefined;
+  }
+  function subjectNameOfId(state, subjectId) {
+    const subj = (state?.subjects || []).find((s) => String(s.id) === String(subjectId));
+    return subj?.name;
+  }
+  function countSubjectLessonsOnDay(schedule, subjectId, target, day, period, state, PERIODS, excludeLessonId) {
+    let count = 0;
+    for (const p of PERIODS) {
+      if (p === period)
+        continue;
+      const cell = schedule?.[day]?.[p];
+      if (!Array.isArray(cell))
+        continue;
+      for (const l of cell) {
+        if (!isPlainObject6(l) || l.isReservation)
+          continue;
+        if (excludeLessonId !== undefined && l.id === excludeLessonId)
+          continue;
+        if (subjectIdOfLesson(state, l) !== String(subjectId))
+          continue;
+        if ((l.targets || []).includes(target))
+          count++;
+      }
+    }
+    return count;
+  }
+  function countConstrainedReservationsOnDay(schedule, subjectId, target, day, PERIODS, excludeLessonId) {
+    let count = 0;
+    for (const p of PERIODS) {
+      const cell = schedule?.[day]?.[p];
+      if (!Array.isArray(cell))
+        continue;
+      for (const l of cell) {
+        if (!isPlainObject6(l) || !l.isReservation)
+          continue;
+        if (excludeLessonId !== undefined && l.id === excludeLessonId)
+          continue;
+        if (!(l.targets || []).includes(target))
+          continue;
+        if ((l.constrainedSubjectIds || []).map(String).includes(String(subjectId)))
+          count++;
+      }
+    }
+    return count;
+  }
+  function sameDayPlacementWouldViolate(state, lesson, day, period, evalSchedule, PERIODS) {
+    const rules = state?.advancedRules || {};
+    const pLevels = rules.priorities || {};
+    if (pLevels.limitOneSubjectPerDayStrict !== "high" || !rules.limitOneSubjectPerDayStrict)
+      return false;
+    for (const target of lesson?.targets || []) {
+      const limit = calcSameDayLimit(state, lesson.subject, target);
+      let count = 0;
+      let hasNonSpecialist = false;
+      for (const p of PERIODS) {
+        if (p === period)
+          continue;
+        const cell = evalSchedule?.[day]?.[p];
+        if (!Array.isArray(cell))
+          continue;
+        for (const l of cell) {
+          if (!isPlainObject6(l) || l.id === lesson.id)
+            continue;
+          if (l.subject === lesson.subject && (l.targets || []).includes(target)) {
+            count++;
+            if (!l.isSpecialist)
+              hasNonSpecialist = true;
+          }
+        }
+      }
+      if (count >= limit && hasNonSpecialist)
+        return true;
+    }
+    return false;
+  }
+  function reservationSameDayBlocked(state, lesson, day, period, evalSchedule, PERIODS) {
+    const rules = state?.advancedRules || {};
+    const pLevels = rules.priorities || {};
+    if (pLevels.limitOneSubjectPerDayStrict !== "high" || !rules.limitOneSubjectPerDayStrict)
+      return false;
+    const targets = lesson?.targets || [];
+    if (lesson?.isReservation) {
+      const constrained = (lesson.constrainedSubjectIds || []).map(String);
+      for (const target of targets) {
+        for (const sid of constrained) {
+          const name = subjectNameOfId(state, sid);
+          if (!name)
+            continue;
+          const limit = calcSameDayLimit(state, name, target);
+          const n = countSubjectLessonsOnDay(evalSchedule, sid, target, day, period, state, PERIODS, lesson.id) + countConstrainedReservationsOnDay(evalSchedule, sid, target, day, PERIODS, lesson.id) + 1;
+          if (n > limit)
+            return true;
+        }
+      }
+      return false;
+    }
+    const sid = subjectIdOfLesson(state, lesson);
+    if (!sid)
+      return false;
+    for (const target of targets) {
+      const reserved = countConstrainedReservationsOnDay(evalSchedule, sid, target, day, PERIODS, lesson.id);
+      if (reserved <= 0)
+        continue;
+      const name = subjectNameOfId(state, sid);
+      if (!name)
+        continue;
+      const limit = calcSameDayLimit(state, name, target);
+      const n = countSubjectLessonsOnDay(evalSchedule, sid, target, day, period, state, PERIODS, lesson.id) + (lesson.length || 1) + reserved;
+      if (n > limit)
+        return true;
+    }
+    return false;
+  }
   function relatedMovableLessonIds(state, schedule, unassigned, violationIds, movablePredicate) {
     const placed = collectPlacedLessons(schedule);
     const seedLessons = [...unassigned || []];
@@ -1268,7 +1396,8 @@
     }
     return b.churnCount - a.churnCount;
   }
-  function attemptPartial(state, baseSchedule, baseUnassigned, movableIds, deadline, random, regenerate = false, patternId, candidateSlotPredicate) {
+  function attemptPartial(state, baseSchedule, baseUnassigned, movableIds, deadline, random, regenerate = false, patternId, candidateSlotPredicate, counters) {
+    const budgetLeft = () => !counters || counters.iterations < Math.min(counters.limit, counters.cap);
     const { DAYS, PERIODS } = getDynamicDaysAndPeriods(state);
     const rules = state.advancedRules || {};
     const pLevels = rules.priorities || {};
@@ -1341,9 +1470,6 @@
         return null;
       if (physicalBlockReason(state, lesson, day, period, patternId))
         return null;
-      const strict = checkStrictRules(lesson, day, period, schedule, state, rules, pLevels, PERIODS);
-      if (!strict.valid)
-        return null;
       const conflicts = [];
       const conflictIds = new Set;
       for (let i = 0;i < len; i++) {
@@ -1407,6 +1533,23 @@
           });
         }
       }
+      let evalSchedule = schedule;
+      if (conflictIds.size > 0) {
+        const evalDay = { ...schedule[day] || {} };
+        for (const p of PERIODS) {
+          const cell = schedule[day]?.[p];
+          if (Array.isArray(cell))
+            evalDay[p] = cell.filter((l) => !conflictIds.has(l.id));
+        }
+        evalSchedule = { ...schedule, [day]: evalDay };
+      }
+      const strict = checkStrictRules(lesson, day, period, evalSchedule, state, rules, pLevels, PERIODS);
+      if (!strict.valid)
+        return null;
+      if (!lesson.isReservation && sameDayPlacementWouldViolate(state, lesson, day, period, evalSchedule, PERIODS))
+        return null;
+      if (reservationSameDayBlocked(state, lesson, day, period, evalSchedule, PERIODS))
+        return null;
       return conflicts;
     };
     const scoreCandidate = (lesson, day, period, conflicts) => {
@@ -1470,7 +1613,9 @@
     if (best.solved && (!regenerate || best.churnCount > 0))
       return best;
     let progressed = true;
-    while (pool.length > 0 && progressed && Date.now() < deadline) {
+    while (pool.length > 0 && progressed && Date.now() < deadline && budgetLeft()) {
+      if (counters)
+        counters.iterations++;
       progressed = false;
       const ordered = [...pool].sort((a, b) => lessonPlacementPriority(a) - lessonPlacementPriority(b) || getLessonDifficulty(b, teacherObj, roomObj) - getLessonDifficulty(a, teacherObj, roomObj) + (regenerate ? (random() - 0.5) * 120 : 0));
       for (const lesson of ordered) {
@@ -1495,15 +1640,31 @@
       if (best.solved && (!regenerate || best.churnCount > 0))
         return best;
     }
-    const penaltyMap = {};
+    const cooldownUntil = {};
     let iterations = 0;
     let stuck = 0;
     const maxIterations = 300 + poolIds.size * 60;
-    while (pool.length > 0 && iterations < maxIterations && Date.now() < deadline) {
+    while (pool.length > 0 && iterations < maxIterations && Date.now() < deadline && budgetLeft()) {
       iterations++;
-      pool.sort((a, b) => lessonPlacementPriority(a) - lessonPlacementPriority(b) || getLessonDifficulty(b, teacherObj, roomObj) + (penaltyMap[b.id] || 0) - (getLessonDifficulty(a, teacherObj, roomObj) + (penaltyMap[a.id] || 0)));
-      const target = pool.shift();
-      penaltyMap[target.id] = (penaltyMap[target.id] || 0) + 50;
+      if (counters)
+        counters.iterations++;
+      pool.sort((a, b) => lessonPlacementPriority(a) - lessonPlacementPriority(b) || getLessonDifficulty(b, teacherObj, roomObj) - getLessonDifficulty(a, teacherObj, roomObj));
+      let targetIdx = pool.findIndex((l) => {
+        const until = cooldownUntil[l.id];
+        return until === undefined || iterations >= until;
+      });
+      if (targetIdx < 0) {
+        targetIdx = 0;
+        let bestUntil = Infinity;
+        pool.forEach((l, i) => {
+          const until = cooldownUntil[l.id] ?? 0;
+          if (until < bestUntil) {
+            bestUntil = until;
+            targetIdx = i;
+          }
+        });
+      }
+      const target = pool.splice(targetIdx, 1)[0];
       let bestMove = null;
       for (const day of DAYS) {
         for (const period of PERIODS) {
@@ -1516,6 +1677,7 @@
         }
       }
       if (!bestMove) {
+        cooldownUntil[target.id] = iterations + 5;
         pool.push(target);
         stuck++;
         if (stuck > pool.length * 4 + 8)
@@ -1533,6 +1695,8 @@
       if (outcome.solved)
         return outcome;
       if (iterations % 120 === 0 && pool.length > 0) {
+        if (counters)
+          counters.destroys++;
         const placedPool = [];
         collectPlacedLessons(schedule).forEach(({ lesson }) => {
           if (poolIds.has(lesson.id) && !lesson.manuallyAdjusted)
@@ -1556,6 +1720,14 @@
     const random = options.random || Math.random;
     const totalBudget = options.timeLimitMs ?? 9000;
     const start = Date.now();
+    const hasMaxLoops = typeof options.maxLoops === "number" && Number.isFinite(options.maxLoops);
+    const totalMaxLoops = hasMaxLoops ? Math.max(0, Math.floor(options.maxLoops)) : Number.POSITIVE_INFINITY;
+    const counters = {
+      iterations: 0,
+      destroys: 0,
+      limit: totalMaxLoops,
+      cap: totalMaxLoops
+    };
     const violationIds = findViolationLessonIds(state, schedule, patternId);
     const beforePlaced = collectPlacedLessons(schedule);
     const beforeUnassignedIds = new Set((unassigned || []).map((l) => l?.id).filter((id) => id !== undefined));
@@ -1597,7 +1769,9 @@
         movedManualCount: outcome.movedManualIds.length,
         movedManualIds: outcome.movedManualIds,
         violationCount: outcome.violationCount,
-        pinnedCount: countPinnedLessons(resultSchedule)
+        pinnedCount: countPinnedLessons(resultSchedule),
+        loopCount: counters.iterations,
+        destroyCount: counters.destroys
       };
     };
     const original = {
@@ -1626,7 +1800,10 @@
     let best = null;
     if (hasProblems) {
       const related = relatedMovableLessonIds(state, schedule, unassigned, violationIds, options.movablePredicate);
-      const repair = attemptPartial(state, schedule, unassigned, related, start + Math.max(200, Math.floor(totalBudget / 3)), random, false, patternId, options.candidateSlotPredicate);
+      if (hasMaxLoops) {
+        counters.cap = Math.max(1, Math.floor(totalMaxLoops / 3));
+      }
+      const repair = attemptPartial(state, schedule, unassigned, related, hasMaxLoops ? Infinity : start + Math.max(200, Math.floor(totalBudget / 3)), random, false, patternId, options.candidateSlotPredicate, counters);
       if (repair.solved && movedCountOf(repair) > 0)
         return finish(repair, 1);
       if (compareOutcome(repair, original) < 0)
@@ -1635,10 +1812,15 @@
     const maxAttempts = 6;
     for (let attempt = 0;attempt < maxAttempts; attempt++) {
       const remaining = start + totalBudget - Date.now();
-      if (attempt > 0 && remaining <= 0)
+      if (attempt > 0 && !hasMaxLoops && remaining <= 0)
+        break;
+      if (attempt > 0 && hasMaxLoops && counters.iterations >= totalMaxLoops)
         break;
       const slice = Math.max(200, Math.floor(remaining / (maxAttempts - attempt)));
-      const outcome = attemptPartial(state, schedule, unassigned, allMovable, Date.now() + slice, random, true, patternId, options.candidateSlotPredicate);
+      if (hasMaxLoops) {
+        counters.cap = counters.iterations + Math.max(1, Math.floor((totalMaxLoops - counters.iterations) / (maxAttempts - attempt)));
+      }
+      const outcome = attemptPartial(state, schedule, unassigned, allMovable, hasMaxLoops ? Infinity : Date.now() + slice, random, true, patternId, options.candidateSlotPredicate, counters);
       const notWorse = outcome.unassigned.length <= unassigned.length && outcome.violationCount <= violationIds.size;
       if (notWorse && movedCountOf(outcome) > 0) {
         if (!best || compareRegenerateOutcome(outcome, best) < 0)
@@ -2084,12 +2266,120 @@
     extraCountByClassPattern.forEach((byPattern, cls) => {
       reservationCountByClass.set(cls, Math.max(0, ...byPattern.values()));
     });
+    const reservationBundlesByClass = new Map;
+    const reservationSlotByLessonId = new Map;
+    const specialRoomOf = (lesson) => {
+      const r = lesson?.room;
+      return typeof r === "string" && r !== "通常教室" && roomObj[r] ? r : null;
+    };
+    const teacherDemand = new Map;
+    const roomDemand = new Map;
+    const addDemand = (lesson) => {
+      const len = lesson.length || 1;
+      (lesson.teacherIds || []).forEach((t) => teacherDemand.set(t, (teacherDemand.get(t) || 0) + len));
+      const r = specialRoomOf(lesson);
+      if (r)
+        roomDemand.set(r, (roomDemand.get(r) || 0) + len);
+    };
+    common.forEach(addDemand);
+    extrasByPattern.forEach((list) => list.forEach(addDemand));
+    const groupDemand = (lessons) => {
+      let d = 0;
+      lessons.forEach((l) => {
+        (l.teacherIds || []).forEach((t) => {
+          d = Math.max(d, teacherDemand.get(t) || 0);
+        });
+        const r = specialRoomOf(l);
+        if (r) {
+          d = Math.max(d, (roomDemand.get(r) || 0) / (parseInt(roomObj[r]?.capacity) || 1));
+        }
+      });
+      return d;
+    };
+    reservationCountByClass.forEach((count, cls) => {
+      if (count <= 0)
+        return;
+      const slotTeachers = Array.from({ length: count }, () => new Set);
+      const slotRooms = Array.from({ length: count }, () => new Set);
+      const slotSubjects = Array.from({ length: count }, () => new Set);
+      const slotConstrainedSubjects = Array.from({ length: count }, () => new Set);
+      const slotUsedBy = Array.from({ length: count }, () => new Set);
+      const extras = config.patterns.flatMap((p) => (extrasByPattern.get(p.id) || []).filter((l) => l.targets?.[0] === cls));
+      const groupKeyOf = (lesson) => `${lesson.subjectId}|${(lesson.teacherIds || []).join(",")}|${specialRoomOf(lesson) || ""}`;
+      const groups = new Map;
+      extras.forEach((lesson, idx) => {
+        const key = groupKeyOf(lesson);
+        if (!groups.has(key))
+          groups.set(key, { lessons: [], first: idx });
+        groups.get(key).lessons.push(lesson);
+      });
+      const orderedGroups = [...groups.values()].sort((a, b) => {
+        const pa = new Set(a.lessons.map((l) => l.patternId)).size;
+        const pb = new Set(b.lessons.map((l) => l.patternId)).size;
+        return groupDemand(b.lessons) - groupDemand(a.lessons) || pb - pa || b.lessons.length - a.lessons.length || a.first - b.first;
+      });
+      for (const group of orderedGroups) {
+        group.lessons.forEach((lesson, li) => {
+          const tids = lesson.teacherIds || [];
+          const room = specialRoomOf(lesson);
+          const remainingPatterns = new Set(group.lessons.slice(li + 1).map((l) => l.patternId));
+          const freeFor = (s, pid) => !slotUsedBy[s].has(pid);
+          let candidates = [];
+          for (let s = 0;s < count; s++) {
+            if (!freeFor(s, lesson.patternId))
+              continue;
+            if ([...remainingPatterns].every((pid) => freeFor(s, pid)))
+              candidates.push(s);
+          }
+          if (candidates.length === 0) {
+            for (let s = 0;s < count; s++) {
+              if (freeFor(s, lesson.patternId))
+                candidates.push(s);
+            }
+          }
+          let best = -1;
+          let bestScore = -Infinity;
+          for (const s of candidates) {
+            let score = 0;
+            if (tids.some((t) => slotTeachers[s].has(t)))
+              score += 100;
+            if (room && slotRooms[s].has(room))
+              score += 50;
+            if (slotSubjects[s].has(lesson.subjectId))
+              score += 10;
+            if (slotTeachers[s].size === 0 && slotRooms[s].size === 0)
+              score += 5;
+            if (score > bestScore) {
+              bestScore = score;
+              best = s;
+            }
+          }
+          reservationSlotByLessonId.set(lesson.id, best);
+          slotUsedBy[best].add(lesson.patternId);
+          tids.forEach((t) => slotTeachers[best].add(t));
+          if (room)
+            slotRooms[best].add(room);
+          slotSubjects[best].add(lesson.subjectId);
+          if (!lesson.isSpecialist)
+            slotConstrainedSubjects[best].add(lesson.subjectId);
+        });
+      }
+      const byCapacity = (a, b) => (parseInt(roomObj[a]?.capacity) || 1) - (parseInt(roomObj[b]?.capacity) || 1) || (a < b ? -1 : a > b ? 1 : 0);
+      reservationBundlesByClass.set(cls, Array.from({ length: count }, (_, i) => ({
+        teacherIds: [...slotTeachers[i] || []].sort(),
+        rooms: [...slotRooms[i] || []].sort(byCapacity),
+        subjectIds: [...slotSubjects[i] || []].sort(),
+        constrainedSubjectIds: [...slotConstrainedSubjects[i] || []].sort()
+      })));
+    });
     return {
       common,
       extrasByPattern,
       reservationCountByClass,
       extraTeacherIdsByClass,
-      extraRoomsByClass
+      extraRoomsByClass,
+      reservationBundlesByClass,
+      reservationSlotByLessonId
     };
   }
   function collapsedNgState(state) {
@@ -2251,16 +2541,19 @@
     const placeholders = [];
     let placeholderIndex = 0;
     built.reservationCountByClass.forEach((count, cls) => {
-      const teacherIds = Array.from(built.extraTeacherIdsByClass.get(cls) || []);
-      const rooms = (built.extraRoomsByClass.get(cls) || []).slice().sort((a, b) => (parseInt(roomObj[a]?.capacity) || 1) - (parseInt(roomObj[b]?.capacity) || 1));
+      const bundles = built.reservationBundlesByClass.get(cls) || [];
       for (let i = 0;i < count; i++) {
+        const bundle = bundles[i] || { teacherIds: [], rooms: [], subjectIds: [], constrainedSubjectIds: [] };
         placeholders.push({
           id: `rsv_${cls}_${i}`,
           subject: `差し替え枠${placeholderIndex++}`,
           targets: [cls],
-          teacherIds,
+          teacherIds: bundle.teacherIds.slice(),
           teacherName: "",
-          room: rooms[0] || "通常教室",
+          room: bundle.rooms[0] || "通常教室",
+          rooms: bundle.rooms.slice(),
+          bundledSubjectIds: (bundle.subjectIds || []).slice(),
+          constrainedSubjectIds: (bundle.constrainedSubjectIds || []).slice(),
           isSpecialist: true,
           length: 1,
           totalHours: count,
@@ -2272,44 +2565,51 @@
         });
       }
     });
-    const forcedSlotsByClass = new Map;
+    const pinnedCoordsByClass = new Map;
+    let forcedExtraIndex = 0;
     forcedPatternSlots.forEach((slot, lessonId) => {
       const lesson = config.patterns.flatMap((p) => built.extrasByPattern.get(p.id) || []).find((l) => l.id === lessonId);
       const cls = lesson?.targets?.[0];
       if (!cls)
         return;
-      if (!forcedSlotsByClass.has(cls))
-        forcedSlotsByClass.set(cls, []);
-      const list = forcedSlotsByClass.get(cls);
-      if (!list.some((s) => s.day === slot.day && s.period === slot.period))
-        list.push(slot);
-    });
-    forcedSlotsByClass.forEach((slots, cls) => {
+      const coordKey = `${slot.day}|${slot.period}`;
+      if (!pinnedCoordsByClass.has(cls))
+        pinnedCoordsByClass.set(cls, new Set);
+      if (pinnedCoordsByClass.get(cls).has(coordKey))
+        return;
+      pinnedCoordsByClass.get(cls).add(coordKey);
       const mine = placeholders.filter((l) => l.targets[0] === cls);
-      slots.forEach((slot, i) => {
-        let ph = mine[i];
-        if (!ph) {
-          ph = {
-            id: `rsv_${cls}_forced${i}`,
-            subject: `差し替え枠${placeholderIndex++}`,
-            targets: [cls],
-            teacherIds: Array.from(built.extraTeacherIdsByClass.get(cls) || []),
-            teacherName: "",
-            room: "通常教室",
-            isSpecialist: true,
-            length: 1,
-            totalHours: 1,
-            type: "reservation",
-            limitOnePerDay: false,
-            isFixed: false,
-            scope: "reservation",
-            isReservation: true
-          };
-          placeholders.push(ph);
-        }
-        ph.isLocked = true;
-        ph.pinSlot = slot;
-      });
+      const bundleIdx = built.reservationSlotByLessonId.get(lessonId);
+      let ph = bundleIdx !== undefined ? mine[bundleIdx] : undefined;
+      if (ph && ph.pinSlot)
+        ph = undefined;
+      if (!ph) {
+        const bundle = bundleIdx !== undefined ? built.reservationBundlesByClass.get(cls)?.[bundleIdx] : undefined;
+        const teacherIds = bundle ? bundle.teacherIds.slice() : (lesson.teacherIds || []).slice();
+        const bRooms = (bundle ? bundle.rooms : lessonRooms(lesson).filter((r) => r !== "通常教室")).slice();
+        ph = {
+          id: `rsv_${cls}_forced${forcedExtraIndex++}`,
+          subject: `差し替え枠${placeholderIndex++}`,
+          targets: [cls],
+          teacherIds,
+          teacherName: "",
+          room: bRooms[0] || "通常教室",
+          rooms: bRooms,
+          bundledSubjectIds: bundle ? (bundle.subjectIds || []).slice() : lesson.subjectId ? [lesson.subjectId] : [],
+          constrainedSubjectIds: bundle ? (bundle.constrainedSubjectIds || []).slice() : lesson.subjectId && !lesson.isSpecialist ? [lesson.subjectId] : [],
+          isSpecialist: true,
+          length: 1,
+          totalHours: 1,
+          type: "reservation",
+          limitOnePerDay: false,
+          isFixed: false,
+          scope: "reservation",
+          isReservation: true
+        };
+        placeholders.push(ph);
+      }
+      ph.isLocked = true;
+      ph.pinSlot = slot;
     });
     const initialGrid = emptyGrid(state);
     const reportDetails = {};
@@ -2387,14 +2687,18 @@
         fatalError: true,
         scoreCard: null,
         pinnedKeptCount,
-        pinnedDroppedCount
+        pinnedDroppedCount,
+        stage1LoopCount: 0,
+        stage1DestroyCount: 0,
+        stage2NodeCount: 0
       };
     }
     const stage1State = collapsedNgState(state);
     const stage1 = partialRegenerate(stage1State, initialGrid, stage1Tray, {
       timeLimitMs: Math.min(options.timeLimitMs ?? 12000, 16000),
       random,
-      patternId: config.patterns[0].id
+      patternId: config.patterns[0].id,
+      maxLoops: options.maxLoops
     });
     const stage1Grid = stage1.schedule || {};
     const commonPlaced = [];
@@ -2422,6 +2726,7 @@
     });
     const schedules = {};
     const unassigned = [...commonUnassigned];
+    let stage2NodeCount = 0;
     for (const p of config.patterns) {
       const grid = emptyGrid(state);
       commonPlaced.forEach(({ lesson, day, period }) => placeLesson(grid, deepClone3(lesson), day, period));
@@ -2432,7 +2737,9 @@
         if (slotConflicts(state, grid, lesson, day, period, p.id))
           return false;
         const strict = checkStrictRules(lesson, day, period, grid, state, rules, pLevels, PERIODS);
-        return strict.valid;
+        if (!strict.valid)
+          return false;
+        return !sameDayPlacementWouldViolate(state, lesson, day, period, grid, PERIODS);
       };
       const remaining = [];
       for (const lesson of extras) {
@@ -2486,6 +2793,7 @@
         dfs(index + 1);
       };
       dfs(0);
+      stage2NodeCount += nodes;
       const placedIds = new Set(bestAssignment.map((a) => a.lesson.id));
       bestAssignment.forEach(({ lesson, day, period }) => placeLesson(grid, lesson, day, period));
       ordered.forEach((lesson) => {
@@ -2530,7 +2838,10 @@
           violationCount: beforeViolationCount,
           pinnedCount: pinnedKeptCount,
           pinnedKeptCount,
-          pinnedDroppedCount
+          pinnedDroppedCount,
+          stage1LoopCount: stage1.loopCount ?? 0,
+          stage1DestroyCount: stage1.destroyCount ?? 0,
+          stage2NodeCount
         };
       }
       const movedLessonCount = boardMovedCount(beforeBoard, board);
@@ -2552,7 +2863,10 @@
         violationCount,
         pinnedCount: pinnedKeptCount,
         pinnedKeptCount,
-        pinnedDroppedCount
+        pinnedDroppedCount,
+        stage1LoopCount: stage1.loopCount ?? 0,
+        stage1DestroyCount: stage1.destroyCount ?? 0,
+        stage2NodeCount
       };
     }
     return {
@@ -2563,7 +2877,11 @@
       fatalError: false,
       scoreCard,
       pinnedKeptCount,
-      pinnedDroppedCount
+      pinnedDroppedCount,
+      violationCount,
+      stage1LoopCount: stage1.loopCount ?? 0,
+      stage1DestroyCount: stage1.destroyCount ?? 0,
+      stage2NodeCount
     };
   }
   function partialRegenerateCurrentPattern(state, currentSchedule, currentUnassigned, activePatternId, options = {}) {
@@ -2619,11 +2937,337 @@
     };
   }
 
+  // ../../ts-spaces/smart-timetable/server/src/engine/diagnostics.ts
+  function countPlacedLessons(schedule) {
+    const counts = new Map;
+    if (schedule && typeof schedule === "object") {
+      for (const d of Object.keys(schedule)) {
+        const day = schedule[d];
+        if (!day || typeof day !== "object")
+          continue;
+        for (const p of Object.keys(day)) {
+          const cell = day[p];
+          if (!Array.isArray(cell))
+            continue;
+          for (const lesson of cell) {
+            if (!lesson || lesson.id == null)
+              continue;
+            const id = String(lesson.id);
+            const prev = counts.get(id);
+            if (prev) {
+              prev.count += 1;
+            } else {
+              counts.set(id, { count: 1, length: lesson.length || 1 });
+            }
+          }
+        }
+      }
+    }
+    let duplicates = 0;
+    for (const { count, length } of counts.values()) {
+      if (count > length)
+        duplicates += count - length;
+    }
+    return { placed: counts.size, duplicates };
+  }
+  function countUnassignedDuplicates(unassigned) {
+    if (!Array.isArray(unassigned))
+      return 0;
+    const ids = new Set;
+    for (const lesson of unassigned) {
+      if (lesson && lesson.id != null)
+        ids.add(String(lesson.id));
+    }
+    return unassigned.length - ids.size;
+  }
+  function buildLessonSnapshot(schedule, unassigned) {
+    const placements = {};
+    if (schedule && typeof schedule === "object") {
+      for (const d of Object.keys(schedule)) {
+        const day = schedule[d];
+        if (!day || typeof day !== "object")
+          continue;
+        for (const p of Object.keys(day)) {
+          const cell = day[p];
+          if (!Array.isArray(cell))
+            continue;
+          for (const lesson of cell) {
+            if (!lesson || lesson.id == null)
+              continue;
+            const id = String(lesson.id);
+            if (!(id in placements))
+              placements[id] = { d, p: Number(p) };
+          }
+        }
+      }
+    }
+    const unassignedIds = Array.isArray(unassigned) ? unassigned.filter((l) => l && l.id != null).map((l) => String(l.id)) : [];
+    return { placements, unassignedIds, unassignedCount: unassignedIds.length };
+  }
+  function restoreLessonSnapshot(snapshot, allLessons, days, periods) {
+    const schedule = {};
+    for (const d of days) {
+      schedule[d] = {};
+      for (const p of periods)
+        schedule[d][p] = [];
+    }
+    const byId = new Map;
+    for (const lesson of allLessons || []) {
+      if (lesson && lesson.id != null)
+        byId.set(String(lesson.id), lesson);
+    }
+    const periodSet = new Set(periods);
+    for (const id of Object.keys(snapshot.placements)) {
+      const lesson = byId.get(id);
+      if (!lesson)
+        continue;
+      const slot = snapshot.placements[id];
+      if (!slot)
+        continue;
+      const { d, p } = slot;
+      const length = lesson.length || 1;
+      for (let i = 0;i < length; i++) {
+        const targetP = p + i;
+        if (schedule[d] && periodSet.has(targetP))
+          schedule[d][targetP].push(lesson);
+      }
+    }
+    const placedIds = new Set(Object.keys(snapshot.placements));
+    const unassigned = (allLessons || []).filter((lesson) => lesson && lesson.id != null && !placedIds.has(String(lesson.id)));
+    return { schedule, unassigned };
+  }
+  function checkCountInvariant(placed, unassigned, totalLessons) {
+    return placed + unassigned === totalLessons;
+  }
+  function buildDiagnosticsEntry(args) {
+    const { iteration, unassigned, schedule, destroyCount, targetId, minUnassigned, totalLessons } = args;
+    const unassignedCount = Array.isArray(unassigned) ? unassigned.length : 0;
+    const { placed, duplicates } = countPlacedLessons(schedule);
+    const duplicatesUnassigned = countUnassignedDuplicates(unassigned);
+    const entry = {
+      iteration,
+      unassigned: unassignedCount,
+      placed,
+      duplicatesUnassigned,
+      duplicatesSchedule: duplicates,
+      destroyCount,
+      targetId,
+      minUnassigned
+    };
+    const violations = [];
+    if (!checkCountInvariant(placed, unassignedCount, totalLessons)) {
+      violations.push({
+        iteration,
+        kind: "count-mismatch",
+        detail: `placed(${placed})+unassigned(${unassignedCount})=${placed + unassignedCount} expected ${totalLessons}`
+      });
+    }
+    if (duplicatesUnassigned > 0) {
+      violations.push({
+        iteration,
+        kind: "duplicate-unassigned",
+        detail: `unassigned has ${duplicatesUnassigned} duplicate entr${duplicatesUnassigned === 1 ? "y" : "ies"} (length ${unassignedCount}, unique ${unassignedCount - duplicatesUnassigned})`
+      });
+    }
+    if (duplicates > 0) {
+      violations.push({
+        iteration,
+        kind: "duplicate-schedule",
+        detail: `schedule has ${duplicates} excess placement${duplicates === 1 ? "" : "s"} beyond each lesson's length`
+      });
+    }
+    return { entry, violations };
+  }
+
   // ../../ts-spaces/smart-timetable/server/src/engine/engine.ts
+  function createOccupancyIndex(days, periods, roomObj) {
+    const dayIndex = new Map;
+    days.forEach((d, idx) => dayIndex.set(d, idx));
+    const periodIndex = new Map;
+    periods.forEach((p, idx) => periodIndex.set(p, idx));
+    const numPeriods = periods.length;
+    const numSlots = days.length * numPeriods;
+    const slotIndex = (d, p) => {
+      const di = dayIndex.get(d);
+      const pi = periodIndex.get(p);
+      return di === undefined || pi === undefined ? -1 : di * numPeriods + pi;
+    };
+    let teacherAtSlot = [];
+    let classAtSlot = [];
+    let roomUseAtSlot = [];
+    let roomFixedUseAtSlot = [];
+    let roomLessonsAtSlot = [];
+    const classSubjectDayCount = new Map;
+    const placements = new Map;
+    const initSlots = () => {
+      teacherAtSlot = Array.from({ length: numSlots }, () => new Map);
+      classAtSlot = Array.from({ length: numSlots }, () => new Map);
+      roomUseAtSlot = Array.from({ length: numSlots }, () => new Map);
+      roomFixedUseAtSlot = Array.from({ length: numSlots }, () => new Map);
+      roomLessonsAtSlot = Array.from({ length: numSlots }, () => new Map);
+      classSubjectDayCount.clear();
+      placements.clear();
+    };
+    initSlots();
+    const addNested = (slotMap, key, id, lesson) => {
+      let bucket = slotMap.get(key);
+      if (!bucket) {
+        bucket = new Map;
+        slotMap.set(key, bucket);
+      }
+      bucket.set(id, lesson);
+    };
+    const removeNested = (slotMap, key, id) => {
+      const bucket = slotMap.get(key);
+      if (!bucket)
+        return;
+      bucket.delete(id);
+      if (bucket.size === 0)
+        slotMap.delete(key);
+    };
+    const unplaceLesson = (lesson, schedule) => {
+      const id = String(lesson.id);
+      const meta = placements.get(id);
+      if (!meta)
+        return;
+      placements.delete(id);
+      const { d, p, len, targets, teachers, rooms, isFixedOrLocked, subKey } = meta;
+      for (let i = 0;i < len; i++) {
+        const cp = p + i;
+        if (schedule[d]?.[cp]) {
+          schedule[d][cp] = schedule[d][cp].filter((l) => l.id !== lesson.id);
+        }
+        const sIdx = slotIndex(d, cp);
+        if (sIdx < 0)
+          continue;
+        for (const tid of teachers)
+          removeNested(teacherAtSlot[sIdx], tid, id);
+        for (const cls of targets)
+          removeNested(classAtSlot[sIdx], cls, id);
+        for (const room of rooms) {
+          if (!roomObj[room])
+            continue;
+          const nextUse = (roomUseAtSlot[sIdx].get(room) || 0) - 1;
+          if (nextUse <= 0)
+            roomUseAtSlot[sIdx].delete(room);
+          else
+            roomUseAtSlot[sIdx].set(room, nextUse);
+          if (isFixedOrLocked) {
+            const nextFixed = (roomFixedUseAtSlot[sIdx].get(room) || 0) - 1;
+            if (nextFixed <= 0)
+              roomFixedUseAtSlot[sIdx].delete(room);
+            else
+              roomFixedUseAtSlot[sIdx].set(room, nextFixed);
+          }
+          removeNested(roomLessonsAtSlot[sIdx], room, id);
+        }
+      }
+      for (const cls of targets) {
+        const key = `${cls}\x00${subKey}\x00${d}`;
+        const next = (classSubjectDayCount.get(key) || 0) - len;
+        if (next <= 0)
+          classSubjectDayCount.delete(key);
+        else
+          classSubjectDayCount.set(key, next);
+      }
+    };
+    const placeLesson = (lesson, d, p, schedule) => {
+      const id = String(lesson.id);
+      if (placements.has(id))
+        unplaceLesson(lesson, schedule);
+      const len = lesson.length || 1;
+      const targets = [...new Set(lesson.targets || [])];
+      const teachers = [...new Set(lesson.teacherIds || [])];
+      const rooms = lessonRooms(lesson);
+      const isFixedOrLocked = Boolean(lesson.isFixed || lesson.isLocked);
+      const subKey = String(lesson.subjectId ?? lesson.subject ?? "");
+      for (let i = 0;i < len; i++) {
+        const cp = p + i;
+        if (!schedule[d])
+          schedule[d] = {};
+        if (!schedule[d][cp])
+          schedule[d][cp] = [];
+        schedule[d][cp].push(lesson);
+        const sIdx = slotIndex(d, cp);
+        if (sIdx < 0)
+          continue;
+        for (const tid of teachers)
+          addNested(teacherAtSlot[sIdx], tid, id, lesson);
+        for (const cls of targets)
+          addNested(classAtSlot[sIdx], cls, id, lesson);
+        for (const room of rooms) {
+          if (!roomObj[room])
+            continue;
+          roomUseAtSlot[sIdx].set(room, (roomUseAtSlot[sIdx].get(room) || 0) + 1);
+          if (isFixedOrLocked) {
+            roomFixedUseAtSlot[sIdx].set(room, (roomFixedUseAtSlot[sIdx].get(room) || 0) + 1);
+          }
+          addNested(roomLessonsAtSlot[sIdx], room, id, lesson);
+        }
+      }
+      for (const cls of targets) {
+        const key = `${cls}\x00${subKey}\x00${d}`;
+        classSubjectDayCount.set(key, (classSubjectDayCount.get(key) || 0) + len);
+      }
+      placements.set(id, { d, p, len, targets, teachers, rooms, isFixedOrLocked, subKey });
+    };
+    return {
+      placeLesson,
+      unplaceLesson,
+      clear: initSlots,
+      hasTeacherAt: (d, p, tid) => {
+        const sIdx = slotIndex(d, p);
+        return sIdx >= 0 && (teacherAtSlot[sIdx].get(tid)?.size || 0) > 0;
+      },
+      hasClassAt: (d, p, cls) => {
+        const sIdx = slotIndex(d, p);
+        return sIdx >= 0 && (classAtSlot[sIdx].get(cls)?.size || 0) > 0;
+      },
+      getTeacherLessons: (d, p, tid) => {
+        const sIdx = slotIndex(d, p);
+        return sIdx >= 0 ? teacherAtSlot[sIdx].get(tid)?.values() ?? [] : [];
+      },
+      getClassLessons: (d, p, cls) => {
+        const sIdx = slotIndex(d, p);
+        return sIdx >= 0 ? classAtSlot[sIdx].get(cls)?.values() ?? [] : [];
+      },
+      getRoomUse: (d, p, room) => {
+        const sIdx = slotIndex(d, p);
+        return sIdx >= 0 ? roomUseAtSlot[sIdx].get(room) || 0 : 0;
+      },
+      getRoomFixedUse: (d, p, room) => {
+        const sIdx = slotIndex(d, p);
+        return sIdx >= 0 ? roomFixedUseAtSlot[sIdx].get(room) || 0 : 0;
+      },
+      getRoomLessons: (d, p, room) => {
+        const sIdx = slotIndex(d, p);
+        return sIdx >= 0 ? roomLessonsAtSlot[sIdx].get(room)?.values() ?? [] : [];
+      },
+      getClassSubjectDayCount: (cls, subKey, d) => classSubjectDayCount.get(`${cls}\x00${subKey}\x00${d}`) || 0
+    };
+  }
+  function shuffleWithRng(items, rng) {
+    for (let i = items.length - 1;i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      const tmp = items[i];
+      items[i] = items[j];
+      items[j] = tmp;
+    }
+    return items;
+  }
+  function comparePatternAttemptQuality(a, b) {
+    if (a.unassigned !== b.unassigned)
+      return a.unassigned - b.unassigned;
+    return a.violations - b.violations;
+  }
+  function isPatternAttemptSolved(quality) {
+    return quality.unassigned === 0 && quality.violations === 0;
+  }
   function generateSchedule(state, currentSchedule, currentUnassigned, options = {}) {
     const startTime = Date.now();
     const TIME_LIMIT = options.timeLimitMs ?? 22000;
     const mode = options.mode || (currentSchedule && currentUnassigned ? "continue" : "full");
+    const rng = options.random ?? Math.random;
     const weekConfig = normalizeWeekPatterns(state?.weekPatterns);
     if (mode === "partial") {
       if (weekConfig.mode === "multi") {
@@ -2634,7 +3278,8 @@
           mode: "partial-all",
           timeLimitMs: options.timeLimitMs,
           random: options.random,
-          activePatternId: options.activePatternId
+          activePatternId: options.activePatternId,
+          maxLoops: options.maxLoops
         });
       }
       return partialRegenerate(state, currentSchedule, currentUnassigned, {
@@ -2643,22 +3288,52 @@
       });
     }
     if (weekConfig.mode === "multi" && mode === "full") {
+      const hasMaxLoops = typeof options.maxLoops === "number" && Number.isFinite(options.maxLoops);
+      const totalMaxLoops = hasMaxLoops ? Math.max(0, Math.floor(options.maxLoops)) : Number.POSITIVE_INFINITY;
+      const MAX_RETRIES = 10;
+      let usedLoops = 0;
+      let usedDestroys = 0;
+      let usedNodes = 0;
       let best = null;
-      for (let attempt = 0;attempt < 10; attempt++) {
+      let bestQuality = { unassigned: Number.POSITIVE_INFINITY, violations: Number.POSITIVE_INFINITY };
+      for (let attempt = 0;attempt < MAX_RETRIES; attempt++) {
         const remaining = TIME_LIMIT - (Date.now() - startTime);
-        if (attempt > 0 && remaining <= 0)
+        if (attempt > 0 && !hasMaxLoops && remaining <= 0)
           break;
+        if (attempt > 0 && hasMaxLoops && usedLoops >= totalMaxLoops)
+          break;
+        const attemptMaxLoops = hasMaxLoops ? Math.max(1, Math.floor((totalMaxLoops - usedLoops) / (MAX_RETRIES - attempt))) : undefined;
         const result = generatePatternSchedule(state, currentSchedule, currentUnassigned, {
           mode: "full",
-          timeLimitMs: Math.max(remaining, 0),
+          timeLimitMs: hasMaxLoops ? TIME_LIMIT : Math.max(remaining, 0),
           random: options.random,
-          activePatternId: options.activePatternId
+          activePatternId: options.activePatternId,
+          maxLoops: attemptMaxLoops
         });
-        if (!best || (result.unassigned?.length || 0) < (best.unassigned?.length || 0)) {
-          best = result;
+        if (hasMaxLoops) {
+          usedLoops += result.stage1LoopCount || 0;
+          usedDestroys += result.stage1DestroyCount || 0;
+          usedNodes += result.stage2NodeCount || 0;
         }
-        if (best.isComplete || best.fatalError)
+        const resultViolations = typeof result.violationCount === "number" ? result.violationCount : countBoardViolations(state, {
+          schedules: result.schedule || {},
+          unassigned: result.unassigned || []
+        });
+        const resultQuality = {
+          unassigned: result.unassigned?.length || 0,
+          violations: resultViolations
+        };
+        if (!best || comparePatternAttemptQuality(resultQuality, bestQuality) < 0) {
+          best = result;
+          bestQuality = resultQuality;
+        }
+        if (best.isComplete && isPatternAttemptSolved(bestQuality) || best.fatalError)
           break;
+      }
+      if (hasMaxLoops && best) {
+        best.stage1LoopCountTotal = usedLoops;
+        best.stage1DestroyCountTotal = usedDestroys;
+        best.stage2NodeCountTotal = usedNodes;
       }
       return best;
     }
@@ -2678,10 +3353,17 @@
     let reportDetails = {};
     let hasFatalError = false;
     let freeLessons = [];
+    let lessons = [];
+    let totalLessons = 0;
+    let allLessonsForRestore = [];
+    const occ = createOccupancyIndex(DAYS, PERIODS, roomObj);
+    const placeLesson = (lesson, d, p) => occ.placeLesson(lesson, d, p, schedule);
+    const unplaceLesson = (lesson) => occ.unplaceLesson(lesson, schedule);
+    const basePlacements = [];
     let pinnedKeptCount = 0;
     let pinnedDroppedCount = 0;
     if (mode === "full" || !currentSchedule || !currentUnassigned) {
-      let lessons = [];
+      lessons = [];
       const activeClasses = new Set(activeClassList(state));
       if (state.specialBlocks) {
         state.specialBlocks.forEach((b) => {
@@ -2780,8 +3462,8 @@
           continue;
         let [fd, fpStr] = fl.fixedTime.split("-");
         let fp = parseInt(fpStr);
-        let grade = fl.targets[0].split("-")[0], physicalOk = true, reason = "";
-        if (fp > (state.periods[grade]?.[fd] || 0)) {
+        let physicalOk = true, reason = "";
+        if (fl.targets.some((cls) => fp > (state.periods[cls.split("-")[0] ?? ""]?.[fd] || 0))) {
           physicalOk = false;
           reason = "学年時限超過";
         } else if (state.globalBlocks && state.globalBlocks[`${fd}-${fp}`]) {
@@ -2795,7 +3477,7 @@
             return false;
           const cap = roomObj[room].capacity || 1;
           const need = lessonRooms(fl).filter((r) => r === room).length;
-          return countRoomUse(schedule[fd]?.[fp] || [], room) + need > cap;
+          return occ.getRoomUse(fd, fp, room) + need > cap;
         })) {
           const room = lessonRooms(fl).find((r) => roomObj[r]);
           physicalOk = false;
@@ -2805,11 +3487,8 @@
           hasFatalError = true;
           reportDetails[fl.id] = { target: fl.targets.join(","), subject: fl.subject, causes: [{ type: "物理的衝突", detail: `「${fd}${fp}固定」が${reason}により配置不可能です。`, impact: 100 }] };
         } else {
-          if (!schedule[fd])
-            schedule[fd] = {};
-          if (!schedule[fd][fp])
-            schedule[fd][fp] = [];
-          schedule[fd][fp].push(fl);
+          placeLesson(fl, fd, fp);
+          basePlacements.push({ lesson: fl, d: fd, p: fp });
         }
       }
       for (let pl of lessons.filter((l) => l.pinSlot)) {
@@ -2826,7 +3505,7 @@
           } else if (pl.teacherIds.some((tid) => isNgAt(teacherObj[tid]?.ngTimes, `${pd}-${cp}`, currentPatternId(state)))) {
             physicalOk = false;
             reason = "教員NG枠";
-          } else if ((schedule[pd]?.[cp] || []).some((l) => l.targets.some((cls) => pl.targets.includes(cls)) || l.teacherIds.some((tid) => pl.teacherIds.includes(tid)))) {
+          } else if (pl.targets.some((cls) => occ.hasClassAt(pd, cp, cls)) || pl.teacherIds.some((tid) => occ.hasTeacherAt(pd, cp, tid))) {
             physicalOk = false;
             reason = "固定枠・他のピン留めとの衝突";
           } else if (lessonRooms(pl).some((room) => {
@@ -2834,7 +3513,7 @@
               return false;
             const cap = roomObj[room].capacity || 1;
             const need = lessonRooms(pl).filter((r) => r === room).length;
-            return countRoomUse(schedule[pd]?.[cp] || [], room) + need > cap;
+            return occ.getRoomUse(pd, cp, room) + need > cap;
           })) {
             const room = lessonRooms(pl).find((r) => roomObj[r]);
             physicalOk = false;
@@ -2845,13 +3524,8 @@
           hasFatalError = true;
           reportDetails[pl.id] = { target: pl.targets.join(","), subject: pl.subject, causes: [{ type: "物理的衝突", detail: `「${pd}${pp}ピン留め」が${reason}により配置不可能です。ピン留めを解除するか、設定を見直してください。`, impact: 100 }] };
         } else {
-          for (let i = 0;i < (pl.length || 1); i++) {
-            if (!schedule[pd])
-              schedule[pd] = {};
-            if (!schedule[pd][pp + i])
-              schedule[pd][pp + i] = [];
-            schedule[pd][pp + i].push(pl);
-          }
+          placeLesson(pl, pd, pp);
+          basePlacements.push({ lesson: pl, d: pd, p: pp });
           pinnedKeptCount++;
         }
       }
@@ -2861,196 +3535,511 @@
         return { schedule, unassigned: lessons, isComplete: false, reportDetails, fatalError: true, scoreCard: null, pinnedKeptCount, pinnedDroppedCount };
       }
     } else {
-      schedule = JSON.parse(JSON.stringify(currentSchedule));
-      let tempUnassigned = JSON.parse(JSON.stringify(currentUnassigned));
       DAYS.forEach((d) => {
-        PERIODS.forEach((p) => {
-          if (schedule[d] && schedule[d][p]) {
-            let kept = [];
-            schedule[d][p].forEach((l) => {
+        schedule[d] = {};
+        PERIODS.forEach((p) => schedule[d][p] = []);
+      });
+      const clonedSchedule = JSON.parse(JSON.stringify(currentSchedule));
+      let tempUnassigned = JSON.parse(JSON.stringify(currentUnassigned));
+      const sortedPeriods = [...PERIODS].sort((a, b) => a - b);
+      const keptIds = new Set;
+      DAYS.forEach((d) => {
+        sortedPeriods.forEach((p) => {
+          if (clonedSchedule[d] && clonedSchedule[d][p]) {
+            clonedSchedule[d][p].forEach((l) => {
               if (l.isLocked || l.isFixed) {
-                kept.push(l);
+                if (!keptIds.has(l.id)) {
+                  keptIds.add(l.id);
+                  placeLesson(l, d, p);
+                  basePlacements.push({ lesson: l, d, p });
+                }
               } else {
                 if (!freeLessons.some((fl) => fl.id === l.id))
                   freeLessons.push(l);
               }
             });
-            schedule[d][p] = kept;
           }
         });
       });
       if (tempUnassigned) {
         tempUnassigned.forEach((l) => {
-          if (!freeLessons.some((fl) => fl.id === l.id))
+          if (!keptIds.has(l.id) && !freeLessons.some((fl) => fl.id === l.id))
             freeLessons.push(l);
         });
       }
     }
-    freeLessons.sort((a, b) => compareLessonPlacementOrder(a, b, (l) => getLessonDifficulty(l, teacherObj, roomObj)));
+    if (mode === "full" || !currentSchedule || !currentUnassigned) {
+      totalLessons = lessons.length;
+      allLessonsForRestore = lessons;
+    } else {
+      const byId = new Map;
+      DAYS.forEach((d) => PERIODS.forEach((p) => (schedule[d]?.[p] || []).forEach((l) => {
+        if (!byId.has(l.id))
+          byId.set(l.id, l);
+      })));
+      freeLessons.forEach((l) => {
+        if (!byId.has(l.id))
+          byId.set(l.id, l);
+      });
+      totalLessons = byId.size;
+      allLessonsForRestore = [...byId.values()];
+    }
+    const searchBudgetMs = TIME_LIMIT >= 5000 ? TIME_LIMIT - 500 : TIME_LIMIT;
+    const searchDeadline = startTime + searchBudgetMs;
+    const MAX_ATTEMPTS = 7;
+    const maxPeriod = Math.max(...PERIODS);
+    const staticDifficulty = new Map;
+    const staticPriority = new Map;
+    const baseSlotsByLesson = new Map;
+    const lessonsByClass = new Map;
+    const lessonsByTeacher = new Map;
+    const lessonsByRoom = new Map;
+    const pushRelation = (map, key, lesson) => {
+      let list = map.get(key);
+      if (!list) {
+        list = [];
+        map.set(key, list);
+      }
+      list.push(lesson);
+    };
+    for (const lesson of freeLessons) {
+      staticDifficulty.set(lesson.id, getLessonDifficulty(lesson, teacherObj, roomObj));
+      staticPriority.set(lesson.id, lessonPlacementPriority(lesson));
+      const len = lesson.length || 1;
+      const validBase = [];
+      for (const d of DAYS) {
+        for (const p of PERIODS) {
+          if (p + len - 1 > maxPeriod)
+            continue;
+          let ok = true;
+          for (let i = 0;i < len; i++) {
+            const cp = p + i;
+            if (lesson.targets.some((cls) => cp > (state.periods[cls.split("-")[0] ?? ""]?.[d] || 0)) || state.globalBlocks && state.globalBlocks[`${d}-${cp}`] || lesson.teacherIds.some((tid) => isNgAt(teacherObj[tid]?.ngTimes, `${d}-${cp}`, patternId))) {
+              ok = false;
+              break;
+            }
+          }
+          if (ok)
+            validBase.push({ d, p });
+        }
+      }
+      baseSlotsByLesson.set(lesson.id, validBase);
+      for (const cls of new Set(lesson.targets || []))
+        pushRelation(lessonsByClass, cls, lesson);
+      for (const tid of new Set(lesson.teacherIds || []))
+        pushRelation(lessonsByTeacher, tid, lesson);
+      for (const room of new Set(lessonRooms(lesson))) {
+        if (roomObj[room])
+          pushRelation(lessonsByRoom, room, lesson);
+      }
+    }
     const hasMeetingGroups = normalizeMeetingGroups(state).some((g) => g.teacherIds.length >= 2);
     const hasSoftTeacherRules = (parseInt(rules.minDailyFreePeriods) || 0) > 0 || (parseInt(rules.maxConsecutiveTeacherPeriods) || 0) > 0 && pLevels.maxConsecutiveTeacherPeriods === "low";
-    for (let lesson of freeLessons) {
-      let placed = false, candidates = [];
-      DAYS.forEach((d) => PERIODS.forEach((p) => candidates.push({ d, p })));
-      candidates.sort(() => Math.random() - 0.5);
-      const feasible = [];
-      for (let { d, p } of candidates) {
-        if (p + (lesson.length || 1) - 1 > Math.max(...PERIODS))
-          continue;
-        let can = true;
-        for (let i = 0;i < (lesson.length || 1); i++) {
-          const g = lesson.targets[0].split("-")[0];
-          if (p + i > (state.periods[g]?.[d] || 0) || state.globalBlocks && state.globalBlocks[`${d}-${p + i}`] || lesson.teacherIds.some((tid) => isNgAt(teacherObj[tid]?.ngTimes, `${d}-${p + i}`, currentPatternId(state)))) {
-            can = false;
-            break;
-          }
-          if (schedule[d][p + i] && schedule[d][p + i].some((l) => l.targets.some((t) => lesson.targets.includes(t)) || l.teacherIds.some((tid) => lesson.teacherIds.includes(tid)))) {
-            can = false;
-            break;
-          }
-          if (lessonRooms(lesson).some((room) => {
-            if (!roomObj[room])
-              return false;
-            const cap = roomObj[room].capacity || 1;
-            const need = lessonRooms(lesson).filter((r) => r === room).length;
-            return countRoomUse(schedule[d][p + i] || [], room) + need > cap;
-          })) {
-            can = false;
-            break;
+    const canPlaceInInitial = (lesson, d, p) => {
+      const len = lesson.length || 1;
+      const lRooms = lessonRooms(lesson);
+      for (let i = 0;i < len; i++) {
+        const cp = p + i;
+        if (lesson.targets.some((t) => occ.hasClassAt(d, cp, t)) || lesson.teacherIds.some((tid) => occ.hasTeacherAt(d, cp, tid))) {
+          return false;
+        }
+        for (const room of lRooms) {
+          if (!roomObj[room])
+            continue;
+          const cap = roomObj[room].capacity || 1;
+          const need = lRooms.filter((r) => r === room).length;
+          if (occ.getRoomUse(d, cp, room) + need > cap)
+            return false;
+        }
+      }
+      return checkStrictRules(lesson, d, p, schedule, state, rules, pLevels, PERIODS).valid;
+    };
+    const resetToBase = () => {
+      DAYS.forEach((d) => {
+        schedule[d] = {};
+        PERIODS.forEach((p) => schedule[d][p] = []);
+      });
+      occ.clear();
+      for (const bp of basePlacements)
+        placeLesson(bp.lesson, bp.d, bp.p);
+    };
+    const swoWeight = {};
+    let initialUnassigned = freeLessons.length;
+    let minUnassigned = Number.POSITIVE_INFINITY;
+    let bestSnapshot = null;
+    let loopCount = 0;
+    let destroyCount = 0;
+    const cooldownUntil = {};
+    let prevTargetId = null;
+    let consecutiveSameTarget = 0;
+    let maxConsecutiveSameTarget = 0;
+    let maxConsecutiveSameTargetId = null;
+    let lastTargetId = null;
+    const diagnosticEntries = [];
+    const diagnosticViolations = [];
+    const recordDiagnosticsEntry = (targetId) => {
+      const { entry, violations } = buildDiagnosticsEntry({
+        iteration: loopCount,
+        unassigned,
+        schedule,
+        destroyCount,
+        targetId,
+        minUnassigned,
+        totalLessons
+      });
+      diagnosticEntries.push(entry);
+      diagnosticViolations.push(...violations);
+    };
+    const hasMaxLoops = typeof options.maxLoops === "number" && Number.isFinite(options.maxLoops);
+    const totalMaxLoops = hasMaxLoops ? Math.max(0, Math.floor(options.maxLoops)) : Number.POSITIVE_INFINITY;
+    for (let attempt = 0;attempt < MAX_ATTEMPTS; attempt++) {
+      const attemptStart = Date.now();
+      const remainingMs = searchDeadline - attemptStart;
+      if (attempt > 0 && !hasMaxLoops && remainingMs <= 0)
+        break;
+      if (attempt > 0 && hasMaxLoops && loopCount >= totalMaxLoops)
+        break;
+      const attemptBudgetMs = Math.max(1, Math.floor(remainingMs / (MAX_ATTEMPTS - attempt)));
+      const attemptDeadline = Math.min(searchDeadline, attemptStart + attemptBudgetMs);
+      const remainingLoops = hasMaxLoops ? totalMaxLoops - loopCount : Number.POSITIVE_INFINITY;
+      const attemptMaxLoops = hasMaxLoops ? remainingLoops <= 0 ? 0 : Math.max(1, Math.floor(remainingLoops / (MAX_ATTEMPTS - attempt))) : Number.POSITIVE_INFINITY;
+      const attemptLoopStart = loopCount;
+      if (attempt > 0)
+        resetToBase();
+      unassigned = [];
+      const remaining = new Set(freeLessons);
+      const feasibleMap = new Map;
+      for (const lesson of freeLessons) {
+        const valid = (baseSlotsByLesson.get(lesson.id) || []).filter(({ d, p }) => canPlaceInInitial(lesson, d, p));
+        if (valid.length === 0) {
+          remaining.delete(lesson);
+          unassigned.push(lesson);
+        } else {
+          feasibleMap.set(lesson.id, valid);
+        }
+      }
+      while (remaining.size > 0) {
+        if (!hasMaxLoops && Date.now() >= searchDeadline) {
+          for (const rem of remaining)
+            unassigned.push(rem);
+          break;
+        }
+        let picked = null;
+        let pickedForced = false;
+        let pickedWeight = -1;
+        let pickedCount = Number.POSITIVE_INFINITY;
+        let pickedPrio = Number.POSITIVE_INFINITY;
+        let pickedDiff = -1;
+        for (const lesson of remaining) {
+          const count = feasibleMap.get(lesson.id).length;
+          const forced = count === 1;
+          const weight = swoWeight[lesson.id] || 0;
+          const prio = staticPriority.get(lesson.id) ?? 99;
+          const diff = staticDifficulty.get(lesson.id) ?? 0;
+          const better = !picked || (forced !== pickedForced ? forced : weight !== pickedWeight ? weight > pickedWeight : count !== pickedCount ? count < pickedCount : prio !== pickedPrio ? prio < pickedPrio : diff > pickedDiff);
+          if (better) {
+            picked = lesson;
+            pickedForced = forced;
+            pickedWeight = weight;
+            pickedCount = count;
+            pickedPrio = prio;
+            pickedDiff = diff;
           }
         }
-        if (can) {
-          const strictRes = checkStrictRules(lesson, d, p, schedule, state, rules, pLevels, PERIODS);
-          if (!strictRes.valid)
-            can = false;
-        }
-        if (can) {
-          if (hasMeetingGroups || hasSoftTeacherRules) {
+        const slots = feasibleMap.get(picked.id);
+        remaining.delete(picked);
+        feasibleMap.delete(picked.id);
+        let chosen;
+        if (hasMeetingGroups || hasSoftTeacherRules) {
+          const shuffled = shuffleWithRng([...slots], rng);
+          let bestPen = Number.POSITIVE_INFINITY;
+          chosen = shuffled[0];
+          for (const cand of shuffled) {
             let penalty = 0;
             if (hasMeetingGroups) {
-              for (let i = 0;i < (lesson.length || 1); i++) {
-                penalty += meetingPenaltyForPlacement(state, schedule, lesson, d, p + i, patternId);
+              for (let i = 0;i < (picked.length || 1); i++) {
+                penalty += meetingPenaltyForPlacement(state, schedule, picked, cand.d, cand.p + i, patternId);
               }
             }
             if (hasSoftTeacherRules) {
-              penalty += calcRulePenalty(lesson, d, p, schedule, state, rules, pLevels, PERIODS);
+              penalty += calcRulePenalty(picked, cand.d, cand.p, schedule, state, rules, pLevels, PERIODS);
             }
-            feasible.push({ d, p, penalty });
+            if (penalty < bestPen) {
+              bestPen = penalty;
+              chosen = cand;
+            }
+          }
+        } else {
+          chosen = slots[Math.floor(rng() * slots.length)];
+        }
+        placeLesson(picked, chosen.d, chosen.p);
+        const affected = new Set;
+        for (const cls of picked.targets) {
+          for (const l of lessonsByClass.get(cls) || [])
+            if (remaining.has(l))
+              affected.add(l);
+        }
+        for (const tid of picked.teacherIds) {
+          for (const l of lessonsByTeacher.get(tid) || [])
+            if (remaining.has(l))
+              affected.add(l);
+        }
+        for (const room of new Set(lessonRooms(picked))) {
+          if (!roomObj[room])
             continue;
+          for (const l of lessonsByRoom.get(room) || [])
+            if (remaining.has(l))
+              affected.add(l);
+        }
+        for (const l of affected) {
+          const nextValid = (feasibleMap.get(l.id) || []).filter(({ d, p }) => canPlaceInInitial(l, d, p));
+          if (nextValid.length === 0) {
+            remaining.delete(l);
+            feasibleMap.delete(l.id);
+            unassigned.push(l);
+          } else {
+            feasibleMap.set(l.id, nextValid);
           }
-          for (let i = 0;i < (lesson.length || 1); i++) {
-            if (!schedule[d][p + i])
-              schedule[d][p + i] = [];
-            schedule[d][p + i].push(lesson);
-          }
-          placed = true;
-          break;
         }
       }
-      if (!placed && feasible.length > 0) {
-        feasible.sort((a, b) => a.penalty - b.penalty);
-        const chosen = feasible[0];
-        for (let i = 0;i < (lesson.length || 1); i++) {
-          if (!schedule[chosen.d][chosen.p + i])
-            schedule[chosen.d][chosen.p + i] = [];
-          schedule[chosen.d][chosen.p + i].push(lesson);
-        }
-        placed = true;
-      }
-      if (!placed)
-        unassigned.push(lesson);
-    }
-    let loopCount = 0, stuckCounter = 0, minUnassigned = unassigned.length, penaltyMap = {};
-    while (unassigned.length > 0 && Date.now() - startTime < TIME_LIMIT) {
-      loopCount++;
-      const progress = (Date.now() - startTime) / TIME_LIMIT;
+      if (attempt === 0)
+        initialUnassigned = unassigned.length;
       if (unassigned.length < minUnassigned) {
         minUnassigned = unassigned.length;
-        stuckCounter = 0;
-      } else {
-        stuckCounter++;
+        bestSnapshot = buildLessonSnapshot(schedule, unassigned);
       }
-      if (minUnassigned > 0 && stuckCounter > 120 && progress < 0.85) {
-        stuckCounter = 0;
-        let allPlaced = [];
-        DAYS.forEach((d) => PERIODS.forEach((p) => {
-          (schedule[d]?.[p] || []).forEach((l) => {
-            if (!l.isFixed && !l.isLocked && !allPlaced.some((pl) => pl.id === l.id))
-              allPlaced.push(l);
-          });
-        }));
-        allPlaced.sort(() => Math.random() - 0.5);
-        let destroyCount = Math.floor(Math.random() * 6) + 5;
-        for (let i = 0;i < Math.min(destroyCount, allPlaced.length); i++) {
-          removeLesson(allPlaced[i], schedule);
-          unassigned.push(allPlaced[i]);
-        }
-        continue;
-      } else if (stuckCounter > 250) {
+      if (unassigned.length === 0)
         break;
-      }
-      unassigned.sort((a, b) => lessonPlacementPriority(a) - lessonPlacementPriority(b) || getLessonDifficulty(b, teacherObj, roomObj) + (penaltyMap[b.id] || 0) - (getLessonDifficulty(a, teacherObj, roomObj) + (penaltyMap[a.id] || 0)));
-      const target = unassigned.shift(), len = target.length || 1;
-      penaltyMap[target.id] = (penaltyMap[target.id] || 0) + 50;
-      let bestMoves = [];
-      const searchGrid = [];
-      DAYS.forEach((d) => PERIODS.forEach((p) => searchGrid.push({ d, p })));
-      searchGrid.sort(() => Math.random() - 0.5);
-      for (let { d, p } of searchGrid) {
-        if (p + len - 1 > Math.max(...PERIODS))
+      let attemptMinUnassigned = unassigned.length;
+      let attemptBestUnassignedIds = unassigned.map((l) => String(l.id));
+      let stuckCounter = 0;
+      let prevUnassigned = unassigned.length;
+      while (unassigned.length > 0 && (hasMaxLoops || Date.now() < attemptDeadline) && (!hasMaxLoops || loopCount - attemptLoopStart < attemptMaxLoops)) {
+        loopCount++;
+        const progress = hasMaxLoops ? (loopCount - attemptLoopStart) / attemptMaxLoops : (Date.now() - attemptStart) / attemptBudgetMs;
+        if (unassigned.length < minUnassigned) {
+          minUnassigned = unassigned.length;
+          bestSnapshot = buildLessonSnapshot(schedule, unassigned);
+        }
+        if (unassigned.length < attemptMinUnassigned) {
+          attemptMinUnassigned = unassigned.length;
+          attemptBestUnassignedIds = unassigned.map((l) => String(l.id));
+        }
+        if (unassigned.length < prevUnassigned)
+          stuckCounter = 0;
+        else
+          stuckCounter++;
+        prevUnassigned = unassigned.length;
+        if (minUnassigned > 0 && stuckCounter > 120 && progress < 0.85) {
+          stuckCounter = 0;
+          destroyCount++;
+          let allPlaced = [];
+          DAYS.forEach((d) => PERIODS.forEach((p) => {
+            (schedule[d]?.[p] || []).forEach((l) => {
+              if (!l.isFixed && !l.isLocked && !allPlaced.some((pl) => pl.id === l.id))
+                allPlaced.push(l);
+            });
+          }));
+          allPlaced.sort(() => rng() - 0.5);
+          let destroySize = Math.floor(rng() * 6) + 5;
+          for (let i = 0;i < Math.min(destroySize, allPlaced.length); i++) {
+            unplaceLesson(allPlaced[i]);
+            unassigned.push(allPlaced[i]);
+          }
           continue;
-        let canPlaceBase = true, conflicts = [];
-        const strictRes = checkStrictRules(target, d, p, schedule, state, rules, pLevels, PERIODS);
-        if (!strictRes.valid)
-          canPlaceBase = false;
-        if (canPlaceBase) {
+        } else if (stuckCounter > 250) {
+          break;
+        }
+        unassigned.sort((a, b) => lessonPlacementPriority(a) - lessonPlacementPriority(b) || getLessonDifficulty(b, teacherObj, roomObj) - getLessonDifficulty(a, teacherObj, roomObj));
+        let targetIdx = unassigned.findIndex((l) => {
+          const until = cooldownUntil[l.id];
+          return until === undefined || loopCount >= until;
+        });
+        if (targetIdx < 0) {
+          targetIdx = 0;
+          let bestUntil = Infinity;
+          unassigned.forEach((l, i) => {
+            if (l.id === prevTargetId)
+              return;
+            const until = cooldownUntil[l.id] ?? 0;
+            if (until < bestUntil) {
+              bestUntil = until;
+              targetIdx = i;
+            }
+          });
+        }
+        const target = unassigned.splice(targetIdx, 1)[0], len = target.length || 1;
+        lastTargetId = target.id;
+        if (prevTargetId === target.id)
+          consecutiveSameTarget++;
+        else
+          consecutiveSameTarget = 1;
+        prevTargetId = target.id;
+        if (consecutiveSameTarget > maxConsecutiveSameTarget) {
+          maxConsecutiveSameTarget = consecutiveSameTarget;
+          maxConsecutiveSameTargetId = target.id;
+        }
+        let bestMoves = [];
+        const searchGrid = [];
+        DAYS.forEach((d) => PERIODS.forEach((p) => searchGrid.push({ d, p })));
+        searchGrid.sort(() => rng() - 0.5);
+        for (let { d, p } of searchGrid) {
+          if (p + len - 1 > Math.max(...PERIODS))
+            continue;
+          let canPlaceBase = true, conflicts = [];
+          const seenConflictIds = new Set;
+          const targetRooms = lessonRooms(target);
+          const uniqueTargetRooms = new Set(targetRooms);
           for (let i = 0;i < len; i++) {
-            let currP = p + i, g = target.targets[0].split("-")[0];
-            if (currP > (state.periods[g]?.[d] || 0) || state.globalBlocks[`${d}-${currP}`] || target.teacherIds.some((tid) => isNgAt(teacherObj[tid]?.ngTimes, `${d}-${currP}`, currentPatternId(state)))) {
+            let currP = p + i;
+            if (target.targets.some((cls) => currP > (state.periods[cls.split("-")[0] ?? ""]?.[d] || 0)) || state.globalBlocks[`${d}-${currP}`] || target.teacherIds.some((tid) => isNgAt(teacherObj[tid]?.ngTimes, `${d}-${currP}`, currentPatternId(state)))) {
               canPlaceBase = false;
               break;
             }
-            (schedule[d]?.[currP] || []).forEach((ex) => {
-              if (target.teacherIds.some((tid) => ex.teacherIds.includes(tid)) || target.targets.some((tgt) => ex.targets.includes(tgt)) || lessonRooms(target).some((room) => roomObj[room] && lessonRooms(ex).includes(room))) {
-                if (ex.isFixed || ex.isLocked)
-                  canPlaceBase = false;
-                else if (!conflicts.some((c) => c.id === ex.id))
-                  conflicts.push(ex);
+            const overflowRooms = new Set;
+            for (const room of uniqueTargetRooms) {
+              if (!roomObj[room])
+                continue;
+              const cap = roomObj[room].capacity || 1;
+              const need = targetRooms.filter((r) => r === room).length;
+              const used = occ.getRoomUse(d, currP, room);
+              if (used + need <= cap)
+                continue;
+              const fixedUse = occ.getRoomFixedUse(d, currP, room);
+              if (fixedUse + need > cap) {
+                canPlaceBase = false;
+                break;
               }
-            });
+              overflowRooms.add(room);
+            }
+            if (!canPlaceBase)
+              break;
+            for (const tid of target.teacherIds) {
+              for (const ex of occ.getTeacherLessons(d, currP, tid)) {
+                if (ex.isFixed || ex.isLocked) {
+                  canPlaceBase = false;
+                  break;
+                }
+                if (!seenConflictIds.has(ex.id)) {
+                  seenConflictIds.add(ex.id);
+                  conflicts.push(ex);
+                }
+              }
+              if (!canPlaceBase)
+                break;
+            }
+            if (!canPlaceBase)
+              break;
+            for (const tgt of target.targets) {
+              for (const ex of occ.getClassLessons(d, currP, tgt)) {
+                if (ex.isFixed || ex.isLocked) {
+                  canPlaceBase = false;
+                  break;
+                }
+                if (!seenConflictIds.has(ex.id)) {
+                  seenConflictIds.add(ex.id);
+                  conflicts.push(ex);
+                }
+              }
+              if (!canPlaceBase)
+                break;
+            }
+            if (!canPlaceBase)
+              break;
+            for (const room of overflowRooms) {
+              for (const ex of occ.getRoomLessons(d, currP, room)) {
+                if (!ex.isFixed && !ex.isLocked && !seenConflictIds.has(ex.id)) {
+                  seenConflictIds.add(ex.id);
+                  conflicts.push(ex);
+                }
+              }
+            }
+            if (!canPlaceBase)
+              break;
           }
+          if (canPlaceBase) {
+            let evalSchedule = schedule;
+            if (conflicts.length > 0) {
+              const evalDay = { ...schedule[d] || {} };
+              for (let i = 0;i < len; i++) {
+                const cp = p + i;
+                evalDay[cp] = (schedule[d]?.[cp] || []).filter((l) => !seenConflictIds.has(l.id));
+              }
+              evalSchedule = { ...schedule, [d]: evalDay };
+            }
+            const strictRes = checkStrictRules(target, d, p, evalSchedule, state, rules, pLevels, PERIODS);
+            if (!strictRes.valid)
+              canPlaceBase = false;
+            if (canPlaceBase && sameDayPlacementWouldViolate(state, target, d, p, evalSchedule, PERIODS))
+              canPlaceBase = false;
+          }
+          if (!canPlaceBase || conflicts.length > (progress < 0.8 ? 3 : 2))
+            continue;
+          let penalty = 0;
+          for (let i = 0;i < len; i++)
+            penalty += calcRulePenalty(target, d, p + i, schedule, state, rules, pLevels, PERIODS);
+          for (let i = 0;i < len; i++)
+            penalty += meetingPenaltyForPlacement(state, schedule, target, d, p + i, patternId);
+          bestMoves.push({ d, p, conflicts, score: conflicts.length * 20000 + penalty + rng() * 50 });
         }
-        if (!canPlaceBase || conflicts.length > (progress < 0.8 ? 3 : 2))
+        if (bestMoves.length === 0) {
+          cooldownUntil[target.id] = loopCount + 5;
+          unassigned.push(target);
+          if (loopCount % 100 === 0)
+            recordDiagnosticsEntry(target.id);
           continue;
-        let penalty = 0;
-        for (let i = 0;i < len; i++)
-          penalty += calcRulePenalty(target, d, p + i, schedule, state, rules, pLevels, PERIODS);
-        for (let i = 0;i < len; i++)
-          penalty += meetingPenaltyForPlacement(state, schedule, target, d, p + i, patternId);
-        bestMoves.push({ d, p, conflicts, score: conflicts.length * 20000 + penalty + Math.random() * 50 });
+        }
+        bestMoves.sort((a, b) => a.score - b.score);
+        let chosen = bestMoves[0];
+        let toRemove = [...chosen.conflicts];
+        toRemove.forEach((c) => {
+          unplaceLesson(c);
+          unassigned.push(c);
+        });
+        placeLesson(target, chosen.d, chosen.p);
+        if (loopCount % 100 === 0)
+          recordDiagnosticsEntry(target.id);
       }
-      if (bestMoves.length === 0) {
-        unassigned.push(target);
-        continue;
+      if (unassigned.length === 0) {
+        minUnassigned = 0;
+        bestSnapshot = buildLessonSnapshot(schedule, unassigned);
+        break;
       }
-      bestMoves.sort((a, b) => a.score - b.score);
-      let chosen = bestMoves[0];
-      let toRemove = [...chosen.conflicts];
-      toRemove.forEach((c) => {
-        removeLesson(c, schedule);
-        unassigned.push(c);
-      });
-      for (let i = 0;i < len; i++) {
-        if (!schedule[chosen.d][chosen.p + i])
-          schedule[chosen.d][chosen.p + i] = [];
-        schedule[chosen.d][chosen.p + i].push(target);
+      for (const id of attemptBestUnassignedIds) {
+        swoWeight[id] = (swoWeight[id] || 0) + 100;
+      }
+    }
+    recordDiagnosticsEntry(lastTargetId);
+    if (bestSnapshot && unassigned.length > minUnassigned) {
+      const restored = restoreLessonSnapshot(bestSnapshot, allLessonsForRestore, DAYS, PERIODS);
+      schedule = restored.schedule;
+      unassigned = restored.unassigned;
+      if (unassigned.length !== minUnassigned) {
+        diagnosticViolations.push({
+          iteration: loopCount,
+          kind: "count-mismatch",
+          detail: `復元後の未配置数 ${unassigned.length} が最良値 ${minUnassigned} と一致しません。`
+        });
       }
     }
     const scoreCard = evaluateSchedule(schedule, state, rules, pLevels, unassigned, teacherObj, DAYS, PERIODS);
+    const diagnostics = {
+      entries: diagnosticEntries,
+      violations: diagnosticViolations,
+      summary: {
+        totalLessons,
+        initialUnassigned,
+        finalUnassigned: unassigned.length,
+        destroyCount,
+        maxConsecutiveTarget: maxConsecutiveSameTarget,
+        maxConsecutiveTargetId: maxConsecutiveSameTargetId,
+        loopCount
+      }
+    };
     DAYS.forEach((d) => PERIODS.forEach((p) => (schedule[d]?.[p] || []).forEach((l) => delete l.pinSlot)));
     unassigned.forEach((l) => delete l.pinSlot);
     normalizeScheduleCoordinates(schedule, unassigned, patternId);
-    return { schedule, unassigned, isComplete: unassigned.length === 0, reportDetails, fatalError: hasFatalError, scoreCard, pinnedKeptCount, pinnedDroppedCount };
+    return { schedule, unassigned, isComplete: unassigned.length === 0, reportDetails, fatalError: hasFatalError, scoreCard, pinnedKeptCount, pinnedDroppedCount, diagnostics };
   }
 
   // ../../ts-spaces/smart-timetable/server/src/engine/io.ts
