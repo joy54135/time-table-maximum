@@ -18,12 +18,67 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .lesson-cell { @apply select-none; -webkit-user-drag: none; }
 }
 </style><style>
-/* スペース版 theme.css からの追加分（v17.17.0） */
+/* スペース版 theme.css からの移植分（v17.18.0）
+   現行 theme.css の素のCSS部分をそのまま移したもの。Tailwind v4専用
+   （@import / @theme / @layer utilities の @apply 類）は第1の
+   <style type="text/tailwindcss"> ブロック側にあるためここには含めない。
+   GAS版は .tt-root がないため、スペース版の .tt-root は body へ置き換えた。
+   （17.17.0の追随と同じ流儀。テーマ・表示設定・入れ替えシートを含む） */
+:root {
+  color-scheme: light;
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --text: #1e293b;
+  --dim: #64748b;
+  --border: #e2e8f0;
+  --accent: #2563eb;
+  --on-accent: #ffffff;
+  --radius: 12px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+.dark {
+  color-scheme: dark;
+  --bg: #0f172a;
+  --surface: #0f172a;
+  --text: #e2e8f0;
+  --dim: #94a3b8;
+  --border: #1e293b;
+  --accent: #60a5fa;
+  --on-accent: #0f172a;
+}
 .custom-scrollbar { overscroll-behavior: contain; }
+/* 時間割NAVI（旧Smart TimeTable）— the original app used the Tailwind Play CDN with
+   `tailwind.config = { darkMode: 'class' }` and a <style type="text/tailwindcss">
+   block (Stylesheet.html). Tailwind v4 equivalents live here: the class-based
+   dark variant, and the original @apply utility classes ported 1:1. */
+
+
+
+
+
+
+/* --- Original Stylesheet.html, ported 1:1 (values unchanged) --- */
+
+
+/* The scaffold's blanket 32px min-height for controls would distort the
+   original's dense grids (16–24px steppers and chips); inside the app root
+   the original sizes rule. */
+body button, body [role="button"], body select, body summary,
+body input:not([type="checkbox"], [type="radio"]) {
+  min-height: 0;
+}
+
 /* 統合ボトムバー（第6弾・順序3）: 高さ52pxの1段。文字入力で
-   キーボードが開いた際は自動退避して入力領域を邪魔しない。 */
+   キーボードが開いた際は自動退避して入力領域を邪魔しない。
+   200ms ease-out（better-ui / better-motion）。 */
 #bottom-bar { max-height: 52px; opacity: 1; overflow: hidden; transition-property: max-height, opacity, margin, padding; transition-duration: 200ms; transition-timing-function: ease-out; }
 #bottom-bar.bottom-bar-retreated { max-height: 0; opacity: 0; margin-top: 0; padding-top: 0; border-top-width: 0; pointer-events: none; }
+
 /* 作業カード（第6弾・順序3）: 旧ステップ画面部品の内側スクロールは
    カード内では解除し、メインのスクロール1本に寄せる（スクロール
    戻り対策と両立）。ダッシュボードだけは固定高さで内側スクロール。 */
@@ -37,32 +92,41 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .work-card-body > div:not(.dashboard-wrap) { min-height: max-content; }
 .work-card-body > div:not(.dashboard-wrap) > div { flex: 0 0 auto; min-height: max-content; }
 #step9-table-scroll { flex: none; height: min(50dvh, 420px); max-height: 50dvh; }
-/* スマホ向け表・グリッド最適化（第6弾・順序4） */
+/* スマホ向け表・グリッド最適化（第6弾・順序4、v17.11.5）:
+   最終確認のスマホカード一覧も表と同じ高さで内側スクロール。
+   時間割セルは画面幅フィットのため最小幅を持たせない。 */
 #step9-card-scroll { flex: none; height: min(50dvh, 420px); max-height: 50dvh; }
 .lesson-cell { min-width: 0; }
 .work-card-body > div.overflow-y-auto, .work-card-body > div.overflow-auto { overflow: visible; }
-.dashboard-wrap { height: min(76dvh, 900px); min-height: 420px; display: flex; flex-direction: column; }
+.dashboard-wrap { height: min(calc(100dvh - 156px), 900px); min-height: 360px; display: flex; flex-direction: column; }
 /* 作業カード内でも固定高さが必ず効くよう詳細度を上げる（v17.14.1）。
    高さが確定して初めて、全体一覧・個別表示の表内部に
    縦スクロールが生まれる。 */
-.work-card-body > div.dashboard-wrap { height: min(76dvh, 900px); max-height: min(76dvh, 900px); }
+.work-card-body > div.dashboard-wrap { height: min(calc(100dvh - 156px), 900px); max-height: min(calc(100dvh - 156px), 900px); }
 .dashboard-wrap > div { height: 100%; flex: 1; min-height: 0; }
 .step-aside .grid { grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 768px) and (max-width: 1023px) {
+  /* タブレット: 1カラム広め余白。カード内グリッドは各画面の md: 指定で2列。 */
   .step-layout { padding-inline: 12px; }
   .work-card-body { padding-inline: 12px; }
 }
 @media (min-width: 1024px) {
+  /* パソコン: 左65%作業カード、右35%常時表示（sticky）。 */
   .step-aside { position: sticky; top: 0; max-height: calc(100dvh - 150px); overflow-y: auto; overscroll-behavior: contain; }
 }
+
+/* Reduced motion: keep the press feedback, drop the travel (better-motion). */
 @media (prefers-reduced-motion: reduce) {
   .fade-in { animation: none; }
   /* 点滅（animate-pulse）と回転（animate-spin）も止める。紙吹雪は
      legacy.ts 側で出さない。状態は色と文言でも伝わる。 */
-  .animate-pulse, .animate-spin { animation: none !important; }
-  *, *::before, *::after { transition-duration: 0.01ms !important; }
+  body .animate-pulse, body .animate-spin { animation: none !important; }
+  body *, body *::before, body *::after {
+    transition-duration: 0.01ms !important;
+  }
 }
-/* --- アクセシビリティ改善（v17.12.1、GAS版は .tt-root がないため body 基準） --- */
+
+/* --- アクセシビリティ改善（v17.12.1） --- */
 /* タップ領域の底上げ: 表の外のボタン・セレクト・入力欄は最低36px。
    「？」は見た目28pxのまま当たり判定だけ44pxに広げる。密集した
    全体マトリックスのセル自体（div/td）は一望性を守って対象外。 */
@@ -72,9 +136,9 @@ body input:not([type="checkbox"], [type="radio"], [type="color"]) { min-height: 
 .a11y-help-btn { position: relative; }
 .a11y-help-btn::after { content: ""; position: absolute; inset: -8px; border-radius: 9999px; }
 /* キーボードフォーカスの可視化（タップ・マウスでは出ない）。 */
-:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
-.dark :focus-visible { outline-color: #93c5fd; }
-[data-a11y-cell]:focus-visible { outline-offset: -3px; }
+body :focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+.dark body :focus-visible { outline-color: #93c5fd; }
+body [data-a11y-cell]:focus-visible { outline-offset: -3px; }
 /* スマホ幅では入力欄を16px以上にして、iPhoneの入力時自動ズームを防ぐ
    （ピンチ拡大自体は viewport 側で許可している）。 */
 @media (max-width: 767px) {
@@ -83,7 +147,7 @@ body input:not([type="checkbox"], [type="radio"], [type="color"]) { min-height: 
   body textarea { font-size: 16px !important; }
 }
 
-/* --- 全体一覧・俯瞰のスマホ表示と横画面追随（v17.13.1、GAS版は .tt-root がないため body 基準） ---
+/* --- 全体一覧・俯瞰のスマホ表示と横画面追随（v17.13.1） ---
    回転を止める指定は置かない（viewport は width=device-width、
    拡大も許可）。横画面では幅に追随してタブレット幅相当の表示に
    なり、ノッチ側の余白は safe-area で確保する。全体一覧・俯瞰は
@@ -98,17 +162,131 @@ body input:not([type="checkbox"], [type="radio"], [type="color"]) { min-height: 
     padding-right: max(8px, env(safe-area-inset-right));
   }
 }
-/* 俯瞰: 行の高さを確保して、スマホでもコマを押し分けられるように
-   する（表が画面より高くなれば縦スクロール、見出しは固定）。 */
-#step10-birdeye-scroll tbody td { height: 44px; }
+/* 俯瞰も全体一覧と同じ表示設定を使う（v17.17.11）。行・セル・
+   中身の高さと列幅は --tt-matrix-cell-h / --tt-matrix-cell-w
+   （幅・高さそれぞれ小・中・大で独立）で固定し、フォントサイズ
+   を変えてもコマ寸法は変わらない。固定46px・行高44pxの従来寸法
+   はやめる。見出し列（学級）は48pxで固定する。 */
+#step10-birdeye-scroll > table { table-layout: fixed; }
+#step10-birdeye-scroll col.matrix-row-header-col { width: 48px; min-width: 48px; max-width: 48px; }
+#step10-birdeye-scroll col.matrix-cell-col { width: var(--tt-matrix-cell-w, 52px); min-width: var(--tt-matrix-cell-w, 52px); max-width: var(--tt-matrix-cell-w, 52px); }
+#step10-birdeye-scroll thead th:first-child, #step10-birdeye-scroll tbody td:first-child { width: 48px; min-width: 48px; max-width: 48px; box-sizing: border-box; }
+#step10-birdeye-scroll tbody td:not(:first-child) { width: var(--tt-matrix-cell-w, 52px); min-width: var(--tt-matrix-cell-w, 52px); max-width: var(--tt-matrix-cell-w, 52px); box-sizing: border-box; }
+#step10-birdeye-scroll tbody tr { height: var(--tt-matrix-cell-h, 40px); min-height: var(--tt-matrix-cell-h, 40px); max-height: var(--tt-matrix-cell-h, 40px); overflow: hidden; line-height: 1.05; }
+#step10-birdeye-scroll tbody td { height: var(--tt-matrix-cell-h, 40px); min-height: var(--tt-matrix-cell-h, 40px); max-height: var(--tt-matrix-cell-h, 40px); overflow: hidden; line-height: 1.05; }
+#step10-birdeye-scroll .matrix-lesson-cell { width: var(--tt-matrix-cell-w, 52px); min-width: var(--tt-matrix-cell-w, 52px); max-width: var(--tt-matrix-cell-w, 52px); height: var(--tt-matrix-cell-h, 40px); min-height: var(--tt-matrix-cell-h, 40px); max-height: var(--tt-matrix-cell-h, 40px); flex: none; overflow: hidden; box-sizing: border-box; }
+#step10-birdeye-scroll .matrix-empty-cell { width: var(--tt-matrix-cell-w, 52px); min-width: var(--tt-matrix-cell-w, 52px); max-width: var(--tt-matrix-cell-w, 52px); height: var(--tt-matrix-cell-h, 40px); min-height: var(--tt-matrix-cell-h, 40px); max-height: var(--tt-matrix-cell-h, 40px); flex: none; overflow: hidden; box-sizing: border-box; }
 /* 全体一覧も行の高さを確保する（空きコマだけの行が潰れて
-   表全体の高さが縮むのを防ぎ、押し分けもできるようにする）。 */
-#step10-matrix-scroll tbody td { height: 44px; }
-/* 俯瞰の表は画面いっぱいに広げつつ、クラス数が多くて入り切らない
-   ときは表の高さが内容分まで伸びて縦スクロールする。
-   height:100% 固定だと端末によっては行が圧縮されて
-   最後のクラスまで届かないため、min-height で受ける（v17.14.1）。 */
-#step10-birdeye-scroll > table { min-height: 100%; }
+   表全体の高さが縮むのを防ぎ、押し分けもできるようにする）。
+   高さはコマの大きさ（小40・中48・大60px、v17.17.7）で変わり、
+   legacy.ts が --tt-matrix-cell-h で渡す。俯瞰は44pxのまま。
+   コマの大きさはフォントと切り離し（v17.17.8）、フォントの種類・
+   大きさは表示設定の手動値が --tt-matrix-font-family /
+   --tt-matrix-subject-font-px（既定15px）/
+   --tt-matrix-teacher-font-px（既定11px）で決める。コマが小さく
+   文字がはみ出す場合は省略記号で切る（truncate）。行間は最大
+   20pxでも小コマ（高40px）に2行が収まる1.05に詰める。 */
+/* v17.17.10: フォントとコマの大きさの連動を断つ（v17.17.9の直しの
+   続き）。実機では、フォントを変えると列幅が変わり、教員名の長い
+   コマのある列だけ広がっていた。原因は、表のセルでは height が
+   最小高さ扱いで max-height が行・セルに効かず、幅も Tailwind の
+   table-fixed クラスと colgroup だけに頼っていたため、内容
+   （長い教員名）の幅が列幅を押し広げる余地が残っていたこと。
+   直しは行・セル・中身の3層すべてを固定すること:
+   - 表に table-layout: fixed を直接指定する（クラス任せにしない）。
+   - コマ幅（小46・中52・大60px、--tt-matrix-cell-w）を col・th・
+     td・.matrix-lesson-cell の width／min-width／max-width すべて
+     に設定し、全コマ同一幅を文字数・フォントサイズで変えない。
+     見出し列（学級）は64pxで固定する。曜日見出し（colspan）は
+     コマ幅の対象外で、列幅は colgroup と時限見出しが決める。
+   - 行・セル・中身の高さをコマ高さで固定し、overflow: hidden で
+     はみ出す文字は省略記号で切る。行間1.05のまま、最大フォント
+     でも 16×1.05＋12×1.05＝29.4px＜40px（小コマ）に収まる
+     （v17.17.11でフォント範囲が8〜16pxになった）。
+   - 空きセルには見えない固定高さのブロック（.matrix-empty-cell）
+     を入れ、配置コマが1つもない行もコマ高さを保つ。 */
+#step10-matrix-scroll > table { table-layout: fixed; }
+#step10-matrix-scroll col.matrix-row-header-col { width: 64px; min-width: 64px; max-width: 64px; }
+#step10-matrix-scroll col.matrix-cell-col { width: var(--tt-matrix-cell-w, 52px); min-width: var(--tt-matrix-cell-w, 52px); max-width: var(--tt-matrix-cell-w, 52px); }
+#step10-matrix-scroll thead th:first-child, #step10-matrix-scroll tbody td:first-child { width: 64px; min-width: 64px; max-width: 64px; box-sizing: border-box; }
+#step10-matrix-scroll thead tr:nth-child(2) th:not(:first-child), #step10-matrix-scroll tbody td:not(:first-child) { width: var(--tt-matrix-cell-w, 52px); min-width: var(--tt-matrix-cell-w, 52px); max-width: var(--tt-matrix-cell-w, 52px); box-sizing: border-box; }
+#step10-matrix-scroll tbody tr { height: var(--tt-matrix-cell-h, 40px); min-height: var(--tt-matrix-cell-h, 40px); max-height: var(--tt-matrix-cell-h, 40px); overflow: hidden; line-height: 1.05; }
+#step10-matrix-scroll tbody td { height: var(--tt-matrix-cell-h, 40px); min-height: var(--tt-matrix-cell-h, 40px); max-height: var(--tt-matrix-cell-h, 40px); overflow: hidden; line-height: 1.05; }
+#step10-matrix-scroll .matrix-lesson-cell { width: var(--tt-matrix-cell-w, 52px); min-width: var(--tt-matrix-cell-w, 52px); max-width: var(--tt-matrix-cell-w, 52px); height: var(--tt-matrix-cell-h, 40px); min-height: var(--tt-matrix-cell-h, 40px); max-height: var(--tt-matrix-cell-h, 40px); flex: none; overflow: hidden; box-sizing: border-box; }
+#step10-matrix-scroll .matrix-empty-cell { width: var(--tt-matrix-cell-w, 52px); min-width: var(--tt-matrix-cell-w, 52px); max-width: var(--tt-matrix-cell-w, 52px); height: var(--tt-matrix-cell-h, 40px); min-height: var(--tt-matrix-cell-h, 40px); max-height: var(--tt-matrix-cell-h, 40px); flex: none; overflow: hidden; box-sizing: border-box; }
+/* 罫線はセルの外側でなく中身（コマ・空きブロック）の内側に引く。
+   td の border-bottom は中身の高さに1px足して行をコマ高さ+1pxに
+   し、border-right／曜日頭の border-left は中身をその分切り取って
+   省略記号を隠してしまうため。色は従来の td 罫線と同じ
+   （ライトは currentColor、ダークは slate-700/50、曜日頭の左線は
+   slate-300／ダーク slate-500）。見出し列の罫線は従来どおり。 */
+#step10-matrix-scroll tbody td:not(:first-child) { border-right-width: 0; border-bottom-width: 0; border-left-width: 0; }
+#step10-matrix-scroll .matrix-lesson-cell, #step10-matrix-scroll .matrix-empty-cell { border-right: 1px solid currentColor; border-bottom: 1px solid currentColor; }
+.dark #step10-matrix-scroll .matrix-lesson-cell, .dark #step10-matrix-scroll .matrix-empty-cell { border-right-color: rgba(51, 65, 85, 0.5); border-bottom-color: rgba(51, 65, 85, 0.5); }
+#step10-matrix-scroll td.matrix-day-start .matrix-lesson-cell, #step10-matrix-scroll td.matrix-day-start .matrix-empty-cell { border-left: 2px solid #cbd5e1; }
+.dark #step10-matrix-scroll td.matrix-day-start .matrix-lesson-cell, .dark #step10-matrix-scroll td.matrix-day-start .matrix-empty-cell { border-left-color: #64748b; }
+/* 教科名・教員名の文字は3つの表示で共通（v17.17.11）。フォント
+   の種類・大きさは表示設定の手動値が決め、コマ寸法とは切り離す。 */
+#step10-matrix-scroll .matrix-subject-text,
+#step10-birdeye-scroll .matrix-subject-text,
+#step10-indiv-scroll .matrix-subject-text {
+  font-family: var(--tt-matrix-font-family, inherit);
+  font-size: var(--tt-matrix-subject-font-px, 12px);
+  line-height: 1.05;
+  flex: none;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#step10-matrix-scroll .matrix-teacher-text,
+#step10-birdeye-scroll .matrix-teacher-text,
+#step10-indiv-scroll .matrix-teacher-text {
+  font-family: var(--tt-matrix-font-family, inherit);
+  font-size: var(--tt-matrix-teacher-font-px, 8px);
+  line-height: 1.05;
+  flex: none;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 色オフのコマ（v17.17.8）はテーマの面色（bg-white のテーマ上書き
+   ＋ダーク面）になる。C濃紺では淡色タイル前提の濃い文字色上書き
+   （.lesson-cell .text-slate-800 等）が効いてしまうため、色オフ
+   のときだけ明るい文字へ戻す。診断の赤・差分の紫枠・ピン留めは
+   クラス側でそのまま残る。 */
+html[data-tt-theme="navy"] #step10-matrix-scroll .matrix-lesson-cell.matrix-color-off .matrix-subject-text,
+html[data-tt-theme="navy"] #step10-birdeye-scroll .matrix-lesson-cell.matrix-color-off .matrix-subject-text,
+html[data-tt-theme="navy"] #step10-indiv-scroll .matrix-color-off .matrix-subject-text { color: #f1f5f9; }
+html[data-tt-theme="navy"] #step10-matrix-scroll .matrix-lesson-cell.matrix-color-off .matrix-teacher-text,
+html[data-tt-theme="navy"] #step10-birdeye-scroll .matrix-lesson-cell.matrix-color-off .matrix-teacher-text,
+html[data-tt-theme="navy"] #step10-indiv-scroll .matrix-color-off .matrix-teacher-text { color: #b6c4d8; }
+/* 全体一覧のメーカー風コマは全面塗りの四角（v17.17.7）。テーマ側の
+   lesson-cell 角丸（紙面2px・カラフル/濃紺8px）を全体一覧だけ外す。
+   俯瞰・個別・トレイのコマは従来の角丸のまま。 */
+#step10-matrix-scroll .matrix-lesson-cell { border-radius: 0; }
+/* 全体一覧・俯瞰の見出し行はセル単位で固定する（thead要素への
+   stickyは端末によって効かず、スクロールで曜日・時限が消えた）。
+   全体一覧は2段見出しのため2段目を1段目の高さ分下げる。 */
+#step10-matrix-scroll thead th, #step10-birdeye-scroll thead th { position: sticky; top: 0; z-index: 20; }
+#step10-matrix-scroll thead tr:nth-child(2) th { top: 23px; }
+/* border-collapse:collapse + sticky見出しは端末によって下の行が空白になるため、全体一覧・俯瞰はseparateで描く（罫はセル側のborderで引く）。 */
+#step10-matrix-scroll > table, #step10-birdeye-scroll > table { border-collapse: separate; border-spacing: 0; }
+#step10-matrix-scroll thead th.sticky, #step10-birdeye-scroll thead th.sticky { z-index: 30; }
+/* 俯瞰の表の高さは内容（行数×コマ高さ）で決まる。min-height:100%
+   は行を伸ばしてコマ高さ設定を壊すため、v17.17.11でやめた。
+   クラス数が多くて入り切らないときは表の高さが内容分まで伸びて
+   縦スクロールし、最後のクラスまで届く（v17.14.1の趣旨は維持）。 */
+/* 個別表示のグリッド列幅もコマ幅設定に従う（v17.17.11）。列は
+   設定幅を下限に画面幅いっぱいまで広がり、行の高さはコマ高さ
+   設定で固定する（legacy.ts の行テンプレートと対になる）。 */
+#step10-indiv-scroll > .grid { grid-template-columns: 32px repeat(5, minmax(var(--tt-matrix-cell-w, 52px), 1fr)); }
+@media (min-width: 768px) {
+  #step10-indiv-scroll > .grid { grid-template-columns: 40px repeat(5, minmax(var(--tt-matrix-cell-w, 52px), 1fr)); }
+}
 /* 全体一覧・俯瞰・個別表示のスクロール領域（v17.14.1）:
    縦横どちらのスワイプも表内部で受け、ページ全体のスクロールと
    競合させない。見出し行・列の固定は各表の sticky 指定のまま。 */
@@ -117,6 +295,18 @@ body input:not([type="checkbox"], [type="radio"], [type="color"]) { min-height: 
   touch-action: pan-x pan-y;
   -webkit-overflow-scrolling: touch;
 }
+/* スクロール追従（v17.17.3）: 全体一覧マトリックスは俯瞰と違い
+   コマごとの影（テーマでぼかしが大きくなる）・容器の内側影・
+   行とセルの色遷移・空の重ね要素を積んでいたため、現行以外の
+   テーマでスクロールの追従が遅れていた。legacy.ts 側でそれらを
+   外して俯瞰と同じ描画の軽さに寄せた（違反の赤ring・点滅、
+   教科色、テーマの色と角丸はそのまま）。
+   コマの暗転オーバーレイはライト時 opacity-0 で見えないのに
+   コマ数ぶん（全体一覧では数百）の不可視レイヤーとして描画
+   対象になっていたため、ライト時は display:none で描画自体を
+   外し、ダーク時だけ従来どおり重ねる。見た目は不変。 */
+div.bg-slate-900\/60.opacity-0 { display: none; }
+.dark div.bg-slate-900\/60.opacity-0 { display: block; }
 @media (max-width: 1023px) {
   /* 俯瞰の操作バーは折り返して、閉じるボタンが画面外へ出ない。
      折り返しで高くなりすぎる場合はバー内だけスクロールする。 */
@@ -128,9 +318,646 @@ body input:not([type="checkbox"], [type="radio"], [type="color"]) { min-height: 
   body header { height: 44px; }
   #bottom-bar { height: 44px; max-height: 44px; margin-top: 4px; padding-top: 4px; }
   #bottom-bar.bottom-bar-retreated { max-height: 0; margin-top: 0; padding-top: 0; }
-  .dashboard-wrap { height: calc(100dvh - 168px); min-height: 0; }
-  .work-card-body > div.dashboard-wrap { height: calc(100dvh - 168px); max-height: calc(100dvh - 168px); }
+  .dashboard-wrap { height: calc(100dvh - 120px); min-height: 0; }
+  .work-card-body > div.dashboard-wrap { height: calc(100dvh - 120px); max-height: calc(100dvh - 120px); }
   .dash-tray { height: 72px; }
   .bird-eye-header { max-height: 38dvh; }
+}
+
+/* --- テーマ設定・4テーマ切替（v17.17.2） ---
+   現行（standard）は上書きなし＝従来の見た目のまま。
+   A 静かな紙面風（paper）・B カラフルなカード風（colorful）・
+   C 濃紺のプロ風（navy）は html[data-tt-theme] で上書きする。
+   現行・A・Bはテーマ（形と主色）と明暗（.dark、明るさ）が直交し、
+   面の色はライト時のみ上書きして、ダーク時は従来の濃色面のまま
+   角丸・影・主色だけテーマに追随する。Cはそれ自体が濃紺の暗い
+   表示で、明暗の状態にかかわらず常に濃紺になる（面・文字とも
+   上書きし、明暗切替は現行・A・B用）。
+   診断の色（矛盾の赤 rose・注意の amber・未入力の無彩色）と教科色の
+   色相は意味を変えない。影は --tw-shadow だけを差し替え、ring
+   （違反の赤枠など）は消さない。GAS版へは Stylesheet.html へ
+   そのまま移せる素のCSS。 */
+/* テーマ切替の瞬間は全transitionを止める（色の遷移が一斉に走って
+   滲むのを防ぐ。better-motion の theme-switch suppression）。 */
+html.tt-theme-switching *, html.tt-theme-switching *::before, html.tt-theme-switching *::after {
+  transition: none !important;
+}
+
+/* ===== A 静かな紙面風（paper）: 生成り #F7F2E7・墨 #2B2620・朱 #C73E2E・
+   罫線主体・影なし・角丸4px・見出しは明朝系 ===== */
+html[data-tt-theme="paper"] {
+  --tt-lesson-bg: #fffdf6;
+  --tt-lesson-border: #ddd2bd;
+}
+html.dark[data-tt-theme="paper"] {
+  --tt-lesson-bg: #292420;
+  --tt-lesson-border: #4a4238;
+}
+html:not(.dark)[data-tt-theme="paper"], html:not(.dark)[data-tt-theme="paper"] body {
+  background-color: #f7f2e7;
+}
+html:not(.dark)[data-tt-theme="paper"] .m3-card {
+  background-color: #fffdf6;
+  border-color: #ddd2bd;
+}
+html:not(.dark)[data-tt-theme="paper"] .work-card,
+html:not(.dark)[data-tt-theme="paper"] .step-aside {
+  border-color: #ddd2bd;
+}
+html:not(.dark)[data-tt-theme="paper"] .bg-white { background-color: #fffdf6; }
+html:not(.dark)[data-tt-theme="paper"] .bg-slate-50 { background-color: #faf5ea; }
+html:not(.dark)[data-tt-theme="paper"] .bg-slate-100 { background-color: #efe7d6; }
+html:not(.dark)[data-tt-theme="paper"] .bg-slate-200 { background-color: #e6dbc4; }
+html:not(.dark)[data-tt-theme="paper"] .border-slate-100 { border-color: #e9dfca; }
+html:not(.dark)[data-tt-theme="paper"] .border-slate-200 { border-color: #ddd2bd; }
+html:not(.dark)[data-tt-theme="paper"] .border-slate-300 { border-color: #cbbc9c; }
+html:not(.dark)[data-tt-theme="paper"] .text-slate-800,
+html:not(.dark)[data-tt-theme="paper"] .text-slate-900 { color: #2b2620; }
+html:not(.dark)[data-tt-theme="paper"] .text-slate-700 { color: #453d33; }
+html:not(.dark)[data-tt-theme="paper"] .text-slate-600 { color: #5c5347; }
+html:not(.dark)[data-tt-theme="paper"] .text-slate-500 { color: #6f6455; }
+html:not(.dark)[data-tt-theme="paper"] .text-slate-400 { color: #77694f; }
+html:not(.dark)[data-tt-theme="paper"] .m3-input {
+  background-color: #fffdf6;
+  border-color: #cbbc9c;
+  color: #2b2620;
+}
+/* 角丸は小さめに統一（丸バッジ・ドットの rounded-full は残す）。 */
+html[data-tt-theme="paper"] .rounded-3xl,
+html[data-tt-theme="paper"] .rounded-2xl,
+html[data-tt-theme="paper"] .rounded-xl,
+html[data-tt-theme="paper"] .rounded-lg,
+html[data-tt-theme="paper"] .rounded-t-3xl,
+html[data-tt-theme="paper"] .rounded-t-2xl,
+html[data-tt-theme="paper"] .m3-card,
+html[data-tt-theme="paper"] .m3-btn-primary,
+html[data-tt-theme="paper"] .m3-btn-secondary,
+html[data-tt-theme="paper"] .m3-input {
+  border-radius: 4px;
+}
+html[data-tt-theme="paper"] .lesson-cell { border-radius: 2px; }
+/* 影はなし。モーダルだけ浮きが分かる程度に残す。 */
+html[data-tt-theme="paper"] .shadow-sm,
+html[data-tt-theme="paper"] .shadow,
+html[data-tt-theme="paper"] .shadow-md {
+  --tw-shadow: 0 0 #0000;
+}
+html[data-tt-theme="paper"] .m3-card,
+html[data-tt-theme="paper"] .work-card,
+html[data-tt-theme="paper"] .step-aside { box-shadow: none; }
+html[data-tt-theme="paper"] .shadow-xl,
+html[data-tt-theme="paper"] .shadow-2xl {
+  --tw-shadow: 0 12px 32px rgba(64, 48, 24, 0.16);
+}
+/* 見出し・ステップ名は明朝系で紙面らしく。本文・表の小さい文字は
+   読みやすさのためゴシックのまま。 */
+html[data-tt-theme="paper"] h1,
+html[data-tt-theme="paper"] h2,
+html[data-tt-theme="paper"] h3,
+html[data-tt-theme="paper"] #step-title {
+  font-family: "Hiragino Mincho ProN", "Hiragino Mincho Pro", "Yu Mincho", "YuMincho", "Noto Serif JP", serif;
+  letter-spacing: 0.02em;
+}
+/* 主色: 青ボタン等を朱へ（明暗共通。白文字との対比は約5.0:1）。 */
+html[data-tt-theme="paper"] .m3-btn-primary { background-color: #c73e2e; }
+html[data-tt-theme="paper"] .m3-btn-primary:hover { background-color: #a93224; }
+html[data-tt-theme="paper"] .bg-blue-600 { background-color: #c73e2e; }
+html[data-tt-theme="paper"] .hover\:bg-blue-700:hover { background-color: #a93224; }
+html[data-tt-theme="paper"] .hover\:bg-blue-800:hover { background-color: #8f2a1e; }
+html[data-tt-theme="paper"] .border-blue-600,
+html[data-tt-theme="paper"] .border-blue-500 { border-color: #c73e2e; }
+html[data-tt-theme="paper"] .focus\:border-blue-500:focus { border-color: #c73e2e; }
+html[data-tt-theme="paper"] .step-dot.active { background-color: #c73e2e; }
+html[data-tt-theme="paper"] body :focus-visible { outline-color: #c73e2e; }
+html.dark[data-tt-theme="paper"] body :focus-visible { outline-color: #f0856f; }
+html:not(.dark)[data-tt-theme="paper"] #bottom-bar { border-top-color: #ddd2bd; }
+html[data-tt-theme="paper"] #app-version-label { color: #b03627; }
+html.dark[data-tt-theme="paper"] #app-version-label { color: #f0856f; }
+/* 主色の淡色・文字色（ライト時）。 */
+html:not(.dark)[data-tt-theme="paper"] .bg-blue-50,
+html:not(.dark)[data-tt-theme="paper"] .bg-blue-50\/60,
+html:not(.dark)[data-tt-theme="paper"] .bg-blue-50\/50 { background-color: #f7e8e2; }
+html:not(.dark)[data-tt-theme="paper"] .hover\:bg-blue-50:hover { background-color: #f7e8e2; }
+html:not(.dark)[data-tt-theme="paper"] .hover\:bg-blue-100:hover { background-color: #f0d5cb; }
+html:not(.dark)[data-tt-theme="paper"] .text-blue-500,
+html:not(.dark)[data-tt-theme="paper"] .text-blue-600,
+html:not(.dark)[data-tt-theme="paper"] .text-blue-700 { color: #b03627; }
+html:not(.dark)[data-tt-theme="paper"] .text-blue-800,
+html:not(.dark)[data-tt-theme="paper"] .text-blue-900 { color: #8f2a1e; }
+html:not(.dark)[data-tt-theme="paper"] .border-blue-100 { border-color: #f0d5cb; }
+html:not(.dark)[data-tt-theme="paper"] .border-blue-200,
+html:not(.dark)[data-tt-theme="paper"] .border-blue-300 { border-color: #e0b3a6; }
+html:not(.dark)[data-tt-theme="paper"] .ring-blue-50 { --tw-ring-color: #f7e8e2; }
+/* 主色（ダーク時）: 面は従来の濃色のまま、青の文字・淡地・枠を朱系へ。 */
+html.dark[data-tt-theme="paper"] .dark\:text-blue-100,
+html.dark[data-tt-theme="paper"] .dark\:text-blue-200 { color: #f6c9bd; }
+html.dark[data-tt-theme="paper"] .dark\:text-blue-300,
+html.dark[data-tt-theme="paper"] .dark\:text-blue-400 { color: #f0856f; }
+html.dark[data-tt-theme="paper"] .dark\:bg-blue-900\/20 { background-color: rgba(143, 42, 30, 0.2); }
+html.dark[data-tt-theme="paper"] .dark\:bg-blue-900\/30 { background-color: rgba(143, 42, 30, 0.3); }
+html.dark[data-tt-theme="paper"] .dark\:bg-blue-900\/40 { background-color: rgba(143, 42, 30, 0.4); }
+html.dark[data-tt-theme="paper"] .dark\:border-blue-500,
+html.dark[data-tt-theme="paper"] .dark\:border-blue-600 { border-color: #e0654f; }
+html.dark[data-tt-theme="paper"] .dark\:border-blue-700,
+html.dark[data-tt-theme="paper"] .dark\:border-blue-800,
+html.dark[data-tt-theme="paper"] .dark\:border-blue-800\/50 { border-color: #8f2a1e; }
+
+/* ===== B カラフルなカード風（colorful）: 背景 #FFFBF2・主色 #0F766E・
+   強調 #FF6B5A・補助 #F5A623・角丸16px・影 0 4px 16px rgba(15,118,110,0.08) ===== */
+html[data-tt-theme="colorful"] {
+  --tt-lesson-bg: #ffffff;
+  --tt-lesson-border: #ead9bd;
+}
+html:not(.dark)[data-tt-theme="colorful"], html:not(.dark)[data-tt-theme="colorful"] body {
+  background-color: #fffbf2;
+}
+html:not(.dark)[data-tt-theme="colorful"] .m3-card {
+  background-color: #fffdf8;
+  border-color: #f3e7d3;
+}
+html:not(.dark)[data-tt-theme="colorful"] .work-card,
+html:not(.dark)[data-tt-theme="colorful"] .step-aside {
+  border-color: #f3e7d3;
+}
+html:not(.dark)[data-tt-theme="colorful"] .bg-white { background-color: #fffdf9; }
+html:not(.dark)[data-tt-theme="colorful"] .bg-slate-50 { background-color: #fffaf0; }
+html:not(.dark)[data-tt-theme="colorful"] .bg-slate-100 { background-color: #fbeedc; }
+html:not(.dark)[data-tt-theme="colorful"] .border-slate-200 { border-color: #f0e2cb; }
+html:not(.dark)[data-tt-theme="colorful"] .border-slate-300 { border-color: #e3d0ae; }
+html:not(.dark)[data-tt-theme="colorful"] .m3-input {
+  background-color: #fffdf9;
+  border-color: #ead9bd;
+  border-radius: 10px;
+}
+html[data-tt-theme="colorful"] .m3-card,
+html[data-tt-theme="colorful"] .work-card,
+html[data-tt-theme="colorful"] .step-aside {
+  box-shadow: 0 4px 16px rgba(15, 118, 110, 0.08);
+}
+html[data-tt-theme="colorful"] .shadow-sm {
+  --tw-shadow: 0 2px 8px rgba(15, 118, 110, 0.08);
+}
+html[data-tt-theme="colorful"] .lesson-cell { border-radius: 8px; }
+html[data-tt-theme="colorful"] .m3-btn-primary,
+html[data-tt-theme="colorful"] .m3-btn-secondary { border-radius: 12px; }
+html:not(.dark)[data-tt-theme="colorful"] #bottom-bar { border-top-color: #f0d9ae; }
+html[data-tt-theme="colorful"] #app-version-label { color: #b93a2a; }
+html.dark[data-tt-theme="colorful"] #app-version-label { color: #fda4af; }
+
+/* 主色: 青ボタン等を深いティールへ（明暗共通。白文字との対比は約5.9:1）。 */
+html[data-tt-theme="colorful"] .m3-btn-primary { background-color: #0f766e; }
+html[data-tt-theme="colorful"] .m3-btn-primary:hover { background-color: #115e59; }
+html[data-tt-theme="colorful"] .bg-blue-600 { background-color: #0f766e; }
+html[data-tt-theme="colorful"] .hover\:bg-blue-700:hover { background-color: #115e59; }
+html[data-tt-theme="colorful"] .hover\:bg-blue-800:hover { background-color: #134e4a; }
+html[data-tt-theme="colorful"] .border-blue-600 { border-color: #0f766e; }
+html[data-tt-theme="colorful"] .border-blue-500 { border-color: #0f766e; }
+html[data-tt-theme="colorful"] .focus\:border-blue-500:focus { border-color: #0f766e; }
+html[data-tt-theme="colorful"] .step-dot.active { background-color: #0f766e; }
+html[data-tt-theme="colorful"] body :focus-visible { outline-color: #0f766e; }
+html.dark[data-tt-theme="colorful"] body :focus-visible { outline-color: #5eead4; }
+
+/* 主色の淡色・文字色（ライト時）。 */
+html:not(.dark)[data-tt-theme="colorful"] .bg-blue-50,
+html:not(.dark)[data-tt-theme="colorful"] .bg-blue-50\/60,
+html:not(.dark)[data-tt-theme="colorful"] .bg-blue-50\/50 { background-color: #e6f4f1; }
+html:not(.dark)[data-tt-theme="colorful"] .hover\:bg-blue-50:hover { background-color: #e6f4f1; }
+html:not(.dark)[data-tt-theme="colorful"] .hover\:bg-blue-100:hover { background-color: #ccebe4; }
+html:not(.dark)[data-tt-theme="colorful"] .hover\:bg-blue-200:hover { background-color: #99d5cb; }
+html:not(.dark)[data-tt-theme="colorful"] .text-blue-500,
+html:not(.dark)[data-tt-theme="colorful"] .text-blue-600,
+html:not(.dark)[data-tt-theme="colorful"] .text-blue-700 { color: #0f766e; }
+html:not(.dark)[data-tt-theme="colorful"] .text-blue-800,
+html:not(.dark)[data-tt-theme="colorful"] .text-blue-900 { color: #134e4a; }
+html:not(.dark)[data-tt-theme="colorful"] .hover\:text-blue-700:hover { color: #115e59; }
+html:not(.dark)[data-tt-theme="colorful"] .border-blue-100 { border-color: #ccebe4; }
+html:not(.dark)[data-tt-theme="colorful"] .border-blue-200 { border-color: #99d5cb; }
+html:not(.dark)[data-tt-theme="colorful"] .border-blue-300,
+html:not(.dark)[data-tt-theme="colorful"] .border-blue-400,
+html:not(.dark)[data-tt-theme="colorful"] .border-blue-700 { border-color: #5fb3a6; }
+html:not(.dark)[data-tt-theme="colorful"] .hover\:border-blue-300:hover,
+html:not(.dark)[data-tt-theme="colorful"] .hover\:border-blue-400:hover { border-color: #5fb3a6; }
+html:not(.dark)[data-tt-theme="colorful"] .ring-blue-50 {
+  --tw-ring-color: #e6f4f1;
+}
+
+/* 主色（ダーク時）: 面は従来の濃色のまま、青の文字・淡地・枠をティール系へ。 */
+html.dark[data-tt-theme="colorful"] .dark\:text-blue-100,
+html.dark[data-tt-theme="colorful"] .dark\:text-blue-200 { color: #99f6e4; }
+html.dark[data-tt-theme="colorful"] .dark\:text-blue-300,
+html.dark[data-tt-theme="colorful"] .dark\:text-blue-400 { color: #5eead4; }
+html.dark[data-tt-theme="colorful"] .dark\:bg-blue-900\/20 { background-color: rgba(19, 78, 74, 0.2); }
+html.dark[data-tt-theme="colorful"] .dark\:bg-blue-900\/30 { background-color: rgba(19, 78, 74, 0.3); }
+html.dark[data-tt-theme="colorful"] .dark\:bg-blue-900\/40 { background-color: rgba(19, 78, 74, 0.4); }
+html.dark[data-tt-theme="colorful"] .dark\:border-blue-500,
+html.dark[data-tt-theme="colorful"] .dark\:border-blue-600 { border-color: #14b8a6; }
+html.dark[data-tt-theme="colorful"] .dark\:border-blue-700,
+html.dark[data-tt-theme="colorful"] .dark\:border-blue-800,
+html.dark[data-tt-theme="colorful"] .dark\:border-blue-800\/50 { border-color: #115e59; }
+html.dark[data-tt-theme="colorful"] .dark\:ring-blue-500\/30 {
+  --tw-ring-color: rgba(20, 184, 166, 0.3);
+}
+
+/* ===== C 濃紺のプロ風（navy）: 背景 #101826・スレート面・水色アクセント・
+   教科色は淡色タイル。明暗の状態にかかわらず常に濃紺 ===== */
+html[data-tt-theme="navy"], html[data-tt-theme="navy"] body {
+  background-color: #101826;
+  color: #e2e8f0;
+}
+html[data-tt-theme="navy"] .m3-card {
+  background-color: #131f33;
+  border-color: #263650;
+  color: #e2e8f0;
+}
+html[data-tt-theme="navy"] .work-card,
+html[data-tt-theme="navy"] .step-aside {
+  background-color: #16233a;
+  border-color: #263650;
+}
+/* 面: 明るい面クラスをスレート面へ（モーダル・カード・行など）。 */
+html[data-tt-theme="navy"] .bg-white { background-color: #16233a; }
+html[data-tt-theme="navy"] .bg-slate-50 { background-color: #131f33; }
+html[data-tt-theme="navy"] .bg-slate-100 { background-color: #1b2a44; }
+html[data-tt-theme="navy"] .bg-slate-200 { background-color: #263650; }
+html[data-tt-theme="navy"] .hover\:bg-slate-50:hover,
+html[data-tt-theme="navy"] .hover\:bg-slate-100:hover { background-color: #1f3050; }
+html[data-tt-theme="navy"] .hover\:bg-slate-200:hover { background-color: #2b3f61; }
+html[data-tt-theme="navy"] .dark\:bg-slate-900 { background-color: #131f33; }
+html[data-tt-theme="navy"] .dark\:bg-slate-800 { background-color: #16233a; }
+html[data-tt-theme="navy"] .dark\:bg-slate-700 { background-color: #263650; }
+html[data-tt-theme="navy"] .dark\:hover\:bg-slate-700:hover,
+html[data-tt-theme="navy"] .dark\:hover\:bg-slate-800:hover { background-color: #1f3050; }
+/* 罫線。 */
+html[data-tt-theme="navy"] .border-slate-100,
+html[data-tt-theme="navy"] .border-slate-200 { border-color: #263650; }
+html[data-tt-theme="navy"] .border-slate-300 { border-color: #334a6b; }
+html[data-tt-theme="navy"] .dark\:border-slate-800,
+html[data-tt-theme="navy"] .dark\:border-slate-700 { border-color: #263650; }
+html[data-tt-theme="navy"] .dark\:border-slate-600 { border-color: #334a6b; }
+html[data-tt-theme="navy"] #bottom-bar { border-top-color: #263650; }
+html[data-tt-theme="navy"] header { border-bottom-color: #263650; }
+/* 文字: 濃い文字クラスを明るい文字へ。 */
+html[data-tt-theme="navy"] .text-slate-900,
+html[data-tt-theme="navy"] .text-slate-800 { color: #f1f5f9; }
+html[data-tt-theme="navy"] .text-slate-700 { color: #dbe4f0; }
+html[data-tt-theme="navy"] .text-slate-600 { color: #b6c4d8; }
+html[data-tt-theme="navy"] .text-slate-500 { color: #9db1c9; }
+html[data-tt-theme="navy"] .text-slate-400 { color: #8ba3bf; }
+html[data-tt-theme="navy"] .dark\:text-slate-100 { color: #f1f5f9; }
+html[data-tt-theme="navy"] .dark\:text-slate-200 { color: #e2e8f0; }
+html[data-tt-theme="navy"] .dark\:text-slate-300 { color: #cbd5e1; }
+html[data-tt-theme="navy"] .dark\:text-slate-400 { color: #9db1c9; }
+html[data-tt-theme="navy"] .m3-input {
+  background-color: #101a2c;
+  border-color: #334a6b;
+  color: #e2e8f0;
+}
+html[data-tt-theme="navy"] .m3-input:focus { background-color: #101a2c; border-color: #38bdf8; }
+html[data-tt-theme="navy"] select,
+html[data-tt-theme="navy"] input,
+html[data-tt-theme="navy"] textarea { color-scheme: dark; }
+/* C濃紺では選択欄・入力欄も濃紺地に明るい文字（黒文字で読めない問題の修正）。 */
+html[data-tt-theme="navy"] select,
+html[data-tt-theme="navy"] textarea,
+html[data-tt-theme="navy"] input:not([type="color"], [type="checkbox"], [type="radio"]) { color: #e8eef7; background-color: #1b2a44; border-color: #3a4d6e; }
+/* 影は濃紺に合う深い影へ（ringは消さない）。 */
+html[data-tt-theme="navy"] .shadow-sm { --tw-shadow: 0 1px 3px rgba(0, 0, 0, 0.45); }
+html[data-tt-theme="navy"] .shadow-md { --tw-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); }
+html[data-tt-theme="navy"] .shadow-xl,
+html[data-tt-theme="navy"] .shadow-2xl { --tw-shadow: 0 16px 40px rgba(0, 0, 0, 0.6); }
+html[data-tt-theme="navy"] .lesson-cell { border-radius: 8px; }
+/* 主色: 青ボタン等を水色へ。主ボタンは水色地に濃紺文字（対比約7:1）。 */
+html[data-tt-theme="navy"] .m3-btn-primary { background-color: #38bdf8; color: #082f49; }
+html[data-tt-theme="navy"] .m3-btn-primary:hover { background-color: #7dd3fc; }
+html[data-tt-theme="navy"] .bg-blue-600 { background-color: #0369a1; }
+html[data-tt-theme="navy"] .hover\:bg-blue-700:hover { background-color: #075985; }
+html[data-tt-theme="navy"] .hover\:bg-blue-800:hover { background-color: #0c4a6e; }
+html[data-tt-theme="navy"] .border-blue-600,
+html[data-tt-theme="navy"] .border-blue-500 { border-color: #38bdf8; }
+html[data-tt-theme="navy"] .focus\:border-blue-500:focus { border-color: #38bdf8; }
+html[data-tt-theme="navy"] .step-dot.active { background-color: #38bdf8; }
+html[data-tt-theme="navy"] body :focus-visible { outline-color: #38bdf8; }
+html[data-tt-theme="navy"] #app-version-label { color: #7dd3fc; }
+html[data-tt-theme="navy"] .bg-blue-50,
+html[data-tt-theme="navy"] .bg-blue-50\/60,
+html[data-tt-theme="navy"] .bg-blue-50\/50 { background-color: rgba(56, 189, 248, 0.14); }
+html[data-tt-theme="navy"] .hover\:bg-blue-50:hover { background-color: rgba(56, 189, 248, 0.14); }
+html[data-tt-theme="navy"] .hover\:bg-blue-100:hover { background-color: rgba(56, 189, 248, 0.24); }
+html[data-tt-theme="navy"] .text-blue-500,
+html[data-tt-theme="navy"] .text-blue-600,
+html[data-tt-theme="navy"] .text-blue-700 { color: #7dd3fc; }
+html[data-tt-theme="navy"] .text-blue-800,
+html[data-tt-theme="navy"] .text-blue-900 { color: #bae6fd; }
+html[data-tt-theme="navy"] .border-blue-100,
+html[data-tt-theme="navy"] .border-blue-200 { border-color: #1e4a66; }
+html[data-tt-theme="navy"] .border-blue-300,
+html[data-tt-theme="navy"] .border-blue-400 { border-color: #2b6a8f; }
+html[data-tt-theme="navy"] .ring-blue-50 { --tw-ring-color: rgba(56, 189, 248, 0.14); }
+html[data-tt-theme="navy"] .dark\:text-blue-100,
+html[data-tt-theme="navy"] .dark\:text-blue-200 { color: #bae6fd; }
+html[data-tt-theme="navy"] .dark\:text-blue-300,
+html[data-tt-theme="navy"] .dark\:text-blue-400 { color: #7dd3fc; }
+html[data-tt-theme="navy"] .dark\:bg-blue-900\/20 { background-color: rgba(56, 189, 248, 0.12); }
+html[data-tt-theme="navy"] .dark\:bg-blue-900\/30 { background-color: rgba(56, 189, 248, 0.18); }
+html[data-tt-theme="navy"] .dark\:bg-blue-900\/40 { background-color: rgba(56, 189, 248, 0.24); }
+html[data-tt-theme="navy"] .dark\:border-blue-500,
+html[data-tt-theme="navy"] .dark\:border-blue-600 { border-color: #38bdf8; }
+html[data-tt-theme="navy"] .dark\:border-blue-700,
+html[data-tt-theme="navy"] .dark\:border-blue-800,
+html[data-tt-theme="navy"] .dark\:border-blue-800\/50 { border-color: #1e4a66; }
+/* 診断・状態の文字色は濃紺の上で読める明るさへ（色の意味は同じ）。 */
+html[data-tt-theme="navy"] .text-rose-500,
+html[data-tt-theme="navy"] .text-rose-600,
+html[data-tt-theme="navy"] .text-rose-700 { color: #fda4af; }
+html[data-tt-theme="navy"] .text-amber-600,
+html[data-tt-theme="navy"] .text-amber-700 { color: #fcd34d; }
+html[data-tt-theme="navy"] .text-emerald-600,
+html[data-tt-theme="navy"] .text-emerald-700 { color: #6ee7b7; }
+html[data-tt-theme="navy"] .text-indigo-700 { color: #a5b4fc; }
+/* 教科タイル: 淡色地に濃紺文字。ダーク時の暗転オーバーレイは外す。 */
+html[data-tt-theme="navy"] .lesson-cell .text-slate-800,
+html[data-tt-theme="navy"] .lesson-cell .dark\:text-white { color: #17233b; }
+html[data-tt-theme="navy"] .lesson-cell .text-slate-700,
+html[data-tt-theme="navy"] .lesson-cell .dark\:text-slate-200 { color: #334155; }
+html[data-tt-theme="navy"] .lesson-cell > div.bg-slate-900\/60 { opacity: 0; }
+
+/* 診断・状態の淡地は濃紺に合う暗い色味へ（赤・黄・緑の意味は同じ）。 */
+html[data-tt-theme="navy"] .bg-amber-50 { background-color: rgba(245, 158, 11, 0.13); }
+html[data-tt-theme="navy"] .bg-amber-100 { background-color: rgba(245, 158, 11, 0.22); }
+html[data-tt-theme="navy"] .bg-rose-50 { background-color: rgba(244, 63, 94, 0.13); }
+html[data-tt-theme="navy"] .bg-rose-100 { background-color: rgba(244, 63, 94, 0.22); }
+html[data-tt-theme="navy"] .bg-emerald-50 { background-color: rgba(16, 185, 129, 0.13); }
+html[data-tt-theme="navy"] .bg-emerald-100 { background-color: rgba(16, 185, 129, 0.22); }
+html[data-tt-theme="navy"] .bg-indigo-50 { background-color: rgba(99, 102, 241, 0.16); }
+html[data-tt-theme="navy"] .border-amber-200,
+html[data-tt-theme="navy"] .border-amber-300 { border-color: rgba(245, 158, 11, 0.45); }
+html[data-tt-theme="navy"] .border-rose-200,
+html[data-tt-theme="navy"] .border-rose-300 { border-color: rgba(244, 63, 94, 0.45); }
+html[data-tt-theme="navy"] .border-emerald-200,
+html[data-tt-theme="navy"] .border-emerald-300 { border-color: rgba(16, 185, 129, 0.45); }
+html[data-tt-theme="navy"] .border-indigo-200 { border-color: rgba(129, 140, 248, 0.45); }
+html[data-tt-theme="navy"] .text-amber-800,
+html[data-tt-theme="navy"] .text-amber-900 { color: #fde68a; }
+html[data-tt-theme="navy"] .text-rose-800,
+html[data-tt-theme="navy"] .text-rose-900 { color: #fecdd3; }
+html[data-tt-theme="navy"] .text-emerald-800,
+html[data-tt-theme="navy"] .text-emerald-900 { color: #a7f3d0; }
+html[data-tt-theme="navy"] .text-indigo-800,
+html[data-tt-theme="navy"] .text-indigo-900 { color: #c7d2fe; }
+html[data-tt-theme="navy"] .bg-slate-100\/50 { background-color: rgba(27, 42, 68, 0.55); }
+html[data-tt-theme="navy"] .bg-slate-50\/80 { background-color: rgba(19, 31, 51, 0.85); }
+
+/* --- Impeccable採点の優先指摘1〜5＋全体一覧の再発修正（v17.17.4） ---
+   GAS版へは Stylesheet.html へそのまま移せる素のCSS。
+   優先順位: アプリ固有制約（密集表の一望性・教科色と診断色の意味）
+   ＞ better-ui/motion ＞ a11y ＞ Impeccable。 */
+
+/* 【全体一覧で全クラスが見えない問題の再発修正】
+   原因: ダッシュボード高さ76dvh＋最終確認カード見出し・生成カード
+   見出し・余白で画面高を超え、全体一覧のスクロール領域の下端が
+   画面下（ボトムバーの裏）へはみ出していた。表内部は
+   overscroll-behavior:contain で縦の連鎖も止めていたため、表の上で
+   スワイプしてもページ側が動かず、最後のクラス行がスクロール領域の
+   見えない下端に来て到達できなかった（俯瞰は全画面固定のため無事）。
+   修正: (1) ダッシュボード高さを画面内に収まる calc(100dvh - 156px)
+   （ヘッダー・ボトムバー・カード見出し分を引く）へ、(2) 全体一覧と
+   個別表示は縦だけページへ連鎖を許し（横は閉じ込めたまま）、
+   最終確認カードを展開していても表の端までスワイプすれば
+   ページが続いて下端が見える、(3) ステップ配置と作業カードは
+   縮まず、ページのスクロール範囲が内容分まで伸びる。 */
+#step-content > .step-layout { flex: none; }
+.step-layout section.work-card { flex: none; }
+.dashboard-wrap { flex: none; }
+#step10-matrix-scroll, #step10-indiv-scroll {
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+}
+/* 俯瞰は全画面の上層なので縦横とも閉じ込めたまま（従来どおり）。 */
+#step10-birdeye-scroll { overscroll-behavior: contain; }
+
+/* 【指摘1 太字の絞り込みと文字サイズの底上げ】
+   font-black（900）が太さ指定の63%を占め通常太さが無かったため、
+   階層を付け直す: 見出し800、ボタン・ラベル・重要な数値700、
+   補助・説明500、説明段落400。盤面以外は11px未満を11pxへ底上げし、
+   密集表（全体一覧・俯瞰・個別表示・トレイ・コマ内）の小さい文字は
+   一望性のため従来どおり残す。 */
+body .font-black { font-weight: 700; }
+body .font-extrabold { font-weight: 700; }
+body .font-bold { font-weight: 500; }
+body h1, body h2, body h3, body h4 { font-weight: 800; }
+body h1 .font-black, body h2 .font-black,
+body h3 .font-black, body h4 .font-black { font-weight: 800; }
+body button { font-weight: 700; }
+body p.font-bold { font-weight: 400; }
+.m3-btn-primary, .m3-btn-secondary { font-weight: 700; }
+.m3-input { font-weight: 500; }
+body .text-\[8px\], body .text-\[9px\], body .text-\[10px\] { font-size: 11px; }
+#step10-matrix-scroll .text-\[8px\], #step10-birdeye-scroll .text-\[8px\],
+#step10-indiv-scroll .text-\[8px\], .dash-tray .text-\[8px\],
+.lesson-cell .text-\[8px\] { font-size: 8px; }
+#step10-matrix-scroll .text-\[9px\], #step10-birdeye-scroll .text-\[9px\],
+#step10-indiv-scroll .text-\[9px\], .dash-tray .text-\[9px\],
+.lesson-cell .text-\[9px\] { font-size: 9px; }
+#step10-matrix-scroll .text-\[10px\], #step10-birdeye-scroll .text-\[10px\],
+#step10-indiv-scroll .text-\[10px\], .dash-tray .text-\[10px\],
+.lesson-cell .text-\[10px\] { font-size: 10px; }
+
+/* 【指摘2 主操作の色を1色に】
+   主操作はテーマの主色1色、副操作は無彩色、危険だけ赤。
+   藍・紫・青緑・緑・黄・橙の濃色ボタンは役割として主色へ寄せる
+   （テーマ切替では青系だけでなく色の役割ごと置き換わる）。
+   教科の色、診断の色（矛盾は赤・注意は黄・完了は緑の淡地＋文字）、
+   学年一斉／少人数展開などの意味バッジ（span）、配置ルールの
+   分類色（.tt-keep-color）は意味を変えないため対象外。 */
+:root {
+  --tt-primary: #2563eb;
+  --tt-primary-hover: #1d4ed8;
+  --tt-primary-text: #1d4ed8;
+}
+html[data-tt-theme="paper"] {
+  --tt-primary: #c73e2e;
+  --tt-primary-hover: #a93224;
+  --tt-primary-text: #b03627;
+}
+html[data-tt-theme="colorful"] {
+  --tt-primary: #0f766e;
+  --tt-primary-hover: #115e59;
+  --tt-primary-text: #0f766e;
+}
+html[data-tt-theme="navy"] {
+  --tt-primary: #0369a1;
+  --tt-primary-hover: #075985;
+  --tt-primary-text: #7dd3fc;
+}
+body button.bg-indigo-600, body button.bg-indigo-700,
+body button.bg-teal-600, body button.bg-teal-700,
+body button.bg-emerald-600, body button.bg-emerald-700,
+body button.bg-violet-600, body button.bg-violet-700,
+body button.bg-fuchsia-600, body button.bg-fuchsia-700,
+body button.bg-amber-600, body button.bg-orange-600,
+body button.bg-amber-700:not(.tt-keep-color) {
+  background-color: var(--tt-primary);
+}
+body button.hover\:bg-indigo-700:hover, body button.hover\:bg-indigo-800:hover,
+body button.hover\:bg-teal-700:hover, body button.hover\:bg-emerald-700:hover,
+body button.hover\:bg-violet-700:hover, body button.hover\:bg-fuchsia-700:hover,
+body button.hover\:bg-amber-700:hover, body button.hover\:bg-amber-800:hover,
+body button.hover\:bg-orange-700:hover {
+  background-color: var(--tt-primary-hover);
+}
+body button.border-indigo-600, body button.border-indigo-700,
+body button.border-teal-600, body button.border-teal-700,
+body button.border-emerald-600, body button.border-emerald-700,
+body button.border-violet-600, body button.border-amber-600:not(.tt-keep-color) {
+  border-color: var(--tt-primary);
+}
+body button.text-indigo-600, body button.text-indigo-700,
+body button.text-violet-600, body button.text-violet-700,
+body button.text-teal-600, body button.text-teal-700 {
+  color: var(--tt-primary-text);
+}
+
+/* 【指摘5 薄い文字のコントラスト】
+   補助文字 slate-500 は淡い地で4.5:1を割り込むため濃くし、
+   診断の黄・緑・赤の文字もAA（4.5:1）に届く濃さへ寄せる
+   （淡地＋太字＋文言併記は従来どおり）。C濃紺は専用の明るい
+   文字色を持つため対象外。 */
+html:not(.dark):not([data-tt-theme="navy"]) .text-slate-500 { color: #52637a; }
+html.dark:not([data-tt-theme="navy"]) .text-slate-500 { color: #a8b8cc; }
+html:not(.dark):not([data-tt-theme="navy"]) .text-amber-600 { color: #b45309; }
+html:not(.dark):not([data-tt-theme="navy"]) .text-emerald-600 { color: #047857; }
+html:not(.dark):not([data-tt-theme="navy"]) .text-rose-500 { color: #be123c; }
+body .text-blue-500 { color: var(--tt-primary-text); }
+body ::placeholder { color: #64748b; opacity: 1; }
+.dark body ::placeholder { color: #94a3b8; }
+/* スクロールする縦並びの中のボタンは内容より縮まない
+   （min-height:36px の底上げが自動最小サイズを上書きし、
+   メニュー項目が潰れて説明文が重なっていたため）。 */
+body .overflow-y-auto > button,
+body .overflow-auto > button { flex: none; }
+
+/* --- v17.17.13 実機（iPad）確認の3件 ---
+   1. C濃紺テーマの俯瞰だけ、コマの角丸を小さくして罫線で区切る。
+      全体一覧（角丸なし）・個別表示・他テーマの俯瞰は従来どおり。
+   2. ステップ6の表と未配置トレイを軽くする（コマごとの影・色遷移・
+      点滅は legacy.ts 側で外し、ここでは遷移自体を止めて固定する）。
+   3. 未配置トレイの下の空白をなくす。ダッシュボードは固定の差し引き
+      高さではなく、表示域いっぱいまで flex 連鎖で広がり、余った
+      高さはすべて時間割の表示（表のスクロール領域）へ返る。
+      スクロールする場所は表の中だけにし、外側はスクロールしない。 */
+
+/* 1. 俯瞰のコマは全体一覧と同じ表示方法にする（全テーマ）。
+   丸いカードが地に浮いて見えたため、角丸をなくしてセルの中
+   いっぱいに入れ、コマのあいだの隙間をなくして罫線で区切る。
+   教科色と診断の赤・差分の紫枠・ピン留めはそのまま。 */
+#step10-birdeye-scroll tbody td { padding: 0; }
+#step10-birdeye-scroll tbody td:not(:first-child) {
+  border-right-width: 0;
+  border-bottom-width: 0;
+  border-left-width: 0;
+}
+#step10-birdeye-scroll .matrix-lesson-cell,
+#step10-birdeye-scroll .matrix-empty-cell {
+  border-radius: 0;
+  box-shadow: none;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+}
+.dark #step10-birdeye-scroll .matrix-lesson-cell,
+.dark #step10-birdeye-scroll .matrix-empty-cell {
+  border-right-color: rgba(51, 65, 85, 0.5);
+  border-bottom-color: rgba(51, 65, 85, 0.5);
+}
+#step10-birdeye-scroll td.matrix-day-start .matrix-lesson-cell,
+#step10-birdeye-scroll td.matrix-day-start .matrix-empty-cell {
+  border-left: 2px solid #cbd5e1;
+}
+.dark #step10-birdeye-scroll td.matrix-day-start .matrix-lesson-cell,
+.dark #step10-birdeye-scroll td.matrix-day-start .matrix-empty-cell {
+  border-left-color: #64748b;
+}
+html[data-tt-theme="navy"] #step10-birdeye-scroll tbody td {
+  background-color: #101826;
+  border-color: #263650;
+}
+html[data-tt-theme="navy"] #step10-birdeye-scroll .matrix-lesson-cell,
+html[data-tt-theme="navy"] #step10-birdeye-scroll .matrix-empty-cell {
+  border-right-color: #263650;
+  border-bottom-color: #263650;
+}
+
+/* 2. ステップ6の表は色遷移を一切持たない（指の移動でホバーが移る
+   たびの再描画を防ぐ）。トレイのコマは画面外の描画を省く。 */
+#step10-matrix-scroll td, #step10-matrix-scroll .matrix-lesson-cell {
+  transition: none;
+}
+#step10-tray-scroll .lesson-cell {
+  content-visibility: auto;
+  contain-intrinsic-size: 64px 48px;
+}
+
+/* 3. ダッシュボードの高さは中身と表示域に合わせる。トレイは中身の
+   高さ（legacy.ts 側で固定高さをやめた）で置き、表が残り全部を
+   使う。畳んだトレイ（1行）でも広げたトレイでも下に空白は出ない。
+   外側（#step-content）はスクロールさせず、二重スクロールを断つ。 */
+#step-content:has(.dashboard-wrap) { overflow: hidden; }
+#step-content > .step-layout:has(.dashboard-wrap) {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.step-layout:has(.dashboard-wrap) section.work-card {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.work-card-body:has(> .dashboard-wrap) {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.work-card-body > div.dashboard-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+  max-height: none;
+}
+#step10-matrix-scroll, #step10-indiv-scroll {
+  overscroll-behavior: contain;
+}
+
+/* 4. 俯瞰・全体一覧の表の右端余白。余白がないと、横スクロールを
+   最後まで送っても最後の列のコマの右側の角丸が画面端で直線に
+   切れて見えた。表そのものに右余白を持たせ、スクロール領域が
+   表の幅＋余白の最後まで届くようにする。全コマ表示の実寸計算
+   （legacy.ts applyFitAllSizing）でもこの12pxを差し引く。 */
+#step10-birdeye-scroll > table, #step10-matrix-scroll > table {
+  margin-right: 12px;
+}
+
+/* 5. C濃紺では選択中の切替ボタン（一覧／個別、学級／教員／教室、
+   俯瞰のハイライトカード等）が未選択とほとんど区別できなかった。
+   濃紺のときだけ、選択中を明るい青地＋白文字＋明るい枠にする。
+   他テーマは従来どおり（白地＋青文字で区別が付いている）。 */
+html[data-tt-theme="navy"] [role="group"] button[aria-pressed="true"],
+html[data-tt-theme="navy"] button[aria-label*="ハイライト対象にしない"] {
+  background-color: #2563eb;
+  color: #ffffff;
+  box-shadow: inset 0 0 0 1px #7dd3fc;
+}
+
+/* --- コマ入れ替え支援シート（v17.17.15） ---
+   下から重なるシート。開くときは画面下からスライドイン
+   （280ms、better-motion のシート用 cubic-bezier(0.2,0,0,1)）、
+   閉じるときは下へスライドアウト（150ms、開くより短く）。
+   時間割は動かさない（fixed で重ねるだけ）。動きを減らす設定では
+   アニメーションなしでパッと出す。 */
+@keyframes swap-sheet-in { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes swap-sheet-out { from { transform: translateY(0); } to { transform: translateY(100%); } }
+.swap-sheet-enter { animation: swap-sheet-in 280ms cubic-bezier(0.2, 0, 0, 1) both; }
+.swap-sheet-exit { animation: swap-sheet-out 150ms ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .swap-sheet-enter, .swap-sheet-exit { animation: none; }
 }
 </style>

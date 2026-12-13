@@ -1,5 +1,5 @@
 /**
- * 時間割NAVI Ver 17.17.0 (GAS版) — サーバー純粋モジュール一式。
+ * 時間割NAVI Ver 17.18.0 (GAS版) — サーバー純粋モジュール一式。
  * スペース版 server/src/engine/ と validation.ts を単一ソースとして
  * build/build.mjs でバンドル生成したファイル。直接編集しないこと。
  * 公開関数は globalThis.__TT 経由（generateSchedule / buildExportSheets /
@@ -3827,6 +3827,31 @@ ${subT}` + specialMark(l);
     }
   }
 
+  // ../../ts-spaces/smart-timetable/server/src/engine/teacherCategory.ts
+  var TEACHER_CATEGORIES = [
+    { id: "homeroom", label: "学級担任" },
+    { id: "senka", label: "専科" },
+    { id: "lecturer", label: "講師" },
+    { id: "alt", label: "ALT" },
+    { id: "librarian", label: "司書" }
+  ];
+  function normalizeTeacherCategory(value) {
+    return TEACHER_CATEGORIES.some((c) => c.id === value) ? value : null;
+  }
+  function effectiveTeacherCategory(teacher, classAssignments) {
+    const saved = normalizeTeacherCategory(teacher?.category);
+    if (saved)
+      return saved;
+    if (teacher?.homeroom)
+      return "homeroom";
+    if (teacher?.id && classAssignments && typeof classAssignments === "object") {
+      const isHomeroom = Object.values(classAssignments).some((c) => c && c.homeroom === teacher.id);
+      if (isHomeroom)
+        return "homeroom";
+    }
+    return "senka";
+  }
+
   // ../../ts-spaces/smart-timetable/server/src/engine/hokyoLink.ts
   var HOKYO_LINK_FORMAT = "smart-timetable-hokyo-link";
   var HOKYO_LINK_VERSION = 2;
@@ -4036,7 +4061,7 @@ ${subT}` + specialMark(l);
       const distinctSubjects = [...new Set(assignments.map((a) => a.subject))];
       return {
         name: t.name,
-        role: homeroom ? "homeroom" : "senka",
+        role: effectiveTeacherCategory({ ...t, homeroom }, state.classAssignments) === "homeroom" ? "homeroom" : "senka",
         homeroom,
         group: homeroom ? `${homeroom}担任` : distinctSubjects.join("・"),
         maxHours: t.maxHours || null,
