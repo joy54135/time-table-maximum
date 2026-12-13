@@ -1,12 +1,14 @@
 /**
- * 時間割NAVI Ver 17.18.0 (GAS版) — 通信エンドポイント管理
+ * 時間割NAVI Ver 17.19.0 (GAS版) — 通信エンドポイント管理
  *
- * スペース版 17.17.1〜17.17.19 の変更を反映し、両版を 17.18.0 に
- * 統一した版。テーマ設定（現行／A静かな紙面風／Bカラフルなカード風／
- * C濃紺のプロ風）、俯瞰のコマの角ばった形とステップ6のスクロール軽量化、
- * 入れ替え支援のシート化、駒のステータスの「閉じる」と駒の削除の確認、
- * メモつきバージョン履歴、学年ごとの担当表、施設の使用量チェック、
- * 作成前点検、保存の入口の整理（メニューの「保存」ハブ）を含む。
+ * スペース版 17.18.1（ドライブ自動保存・案A）の変更を反映し、両版を
+ * 17.19.0 に統一した版。ドライブ上に自動保存ファイルと引き継ぎ保存を
+ * 置き、普段遣いは自動保存へ自動で保存され、どの端末から同じURLを
+ * 開いても続きからできる。残しておきたいところは引き継ぎ保存へ
+ * メモつきで残す。17.18.0までの内容（テーマ設定、俯瞰のコマの角ばった形
+ * とステップ6のスクロール軽量化、入れ替え支援のシート化、駒のステータスの
+ * 「閉じる」と駒の削除の確認、メモつきバージョン履歴、学年ごとの担当表、
+ * 施設の使用量チェック、作成前点検、保存の入口の整理）を含む。
  * 一覧画面の縦スクロール修正、スマホでも全クラス一覧・俯瞰モードの表示、
  * 横画面への追随（orientationchange・safe-area・横画面レイアウト）を含む。
  * a11y改善（ピンチ拡大許可、モーダルのフォーカス管理、
@@ -63,6 +65,16 @@ function doPost(e) {
 // google.script.run へ返す値から undefined 等を落とし、素のJSON値だけにする。
 function ttJsonSafe_(value) {
   return JSON.parse(JSON.stringify(value === undefined ? null : value));
+}
+
+// __TT のドライブ系バリデータ（validation.ts の追加分）を呼ぶ。
+// 未反映（17.19.0 反映前）のときはその旨の理由を返す。
+// 正常なら null、不正なら理由の文字列を返す（バリデータと同じ形）。
+function ttDriveValidator_(name, value) {
+  if (typeof __TT === "undefined" || !__TT || typeof __TT[name] !== "function") {
+    return "ドライブ同期の検証関数が未反映です。17.19.0への反映後に使えます。";
+  }
+  return __TT[name](value);
 }
 
 function apiDispatch(payload) {
@@ -181,6 +193,85 @@ function apiDispatch(payload) {
       return ttJsonSafe_(
         ttHandleImportFromXlsxBase64_(payload.fileBase64, payload.state)
       );
+    }
+
+    // --- ドライブ自動保存（17.18.1・案A）--------------------------------
+    // 入力検証は __TT.validateDriveEnvelope / validateDriveSnapshotName /
+    // validateDriveMemo を使う。不正入力は理由付きで {success:false, message}
+    // を返す（既存の流儀）。Drive I/O 自体は DriveSync.gs が担う。
+    if (payload.action === "driveLoad") {
+      return ttJsonSafe_(ttDriveLoad_());
+    }
+
+    if (payload.action === "driveSave") {
+      var invalidEnvelope = ttDriveValidator_("validateDriveEnvelope", payload.envelope);
+      if (invalidEnvelope) {
+        return {
+          success: false,
+          message: "入力データを確認してください: " + invalidEnvelope,
+        };
+      }
+      if (
+        payload.baseUpdatedAt !== null &&
+        payload.baseUpdatedAt !== undefined &&
+        typeof payload.baseUpdatedAt !== "string"
+      ) {
+        return {
+          success: false,
+          message: "入力データを確認してください: baseUpdatedAt は文字列または null です",
+        };
+      }
+      return ttJsonSafe_(
+        ttDriveSave_(
+          payload.envelope,
+          payload.baseUpdatedAt === undefined ? null : payload.baseUpdatedAt,
+          payload.force === true
+        )
+      );
+    }
+
+    if (payload.action === "driveSaveSnapshot") {
+      var invalidSnapshotEnvelope = ttDriveValidator_("validateDriveEnvelope", payload.envelope);
+      if (invalidSnapshotEnvelope) {
+        return {
+          success: false,
+          message: "入力データを確認してください: " + invalidSnapshotEnvelope,
+        };
+      }
+      var invalidMemo = ttDriveValidator_("validateDriveMemo", payload.memo);
+      if (invalidMemo) {
+        return {
+          success: false,
+          message: "入力データを確認してください: " + invalidMemo,
+        };
+      }
+      return ttJsonSafe_(ttDriveSaveSnapshot_(payload.envelope, payload.memo));
+    }
+
+    if (payload.action === "driveListSnapshots") {
+      return ttJsonSafe_(ttDriveListSnapshots_());
+    }
+
+    if (payload.action === "driveLoadSnapshot") {
+      var invalidLoadName = ttDriveValidator_("validateDriveSnapshotName", payload.fileName);
+      if (invalidLoadName) {
+        return {
+          success: false,
+          message: "入力データを確認してください: " + invalidLoadName,
+        };
+      }
+      return ttJsonSafe_(ttDriveLoadSnapshot_(payload.fileName));
+    }
+
+    if (payload.action === "driveDeleteSnapshot") {
+      var invalidDeleteName = ttDriveValidator_("validateDriveSnapshotName", payload.fileName);
+      if (invalidDeleteName) {
+        return {
+          success: false,
+          message: "入力データを確認してください: " + invalidDeleteName,
+        };
+      }
+      return ttJsonSafe_(ttDriveDeleteSnapshot_(payload.fileName));
     }
 
     return { success: false, message: "Invalid action" };

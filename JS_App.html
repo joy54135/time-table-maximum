@@ -1,4 +1,4 @@
-<!-- 時間割NAVI Ver 17.18.0 (GAS版) クライアント一式。
+<!-- 時間割NAVI Ver 17.19.0 (GAS版) クライアント一式。
      スペース版 client/src/legacy.ts と純粋モジュール群を単一ソースとして
      build/build.mjs でバンドル生成したファイル。直接編集しないこと。
      画面・操作・文言はスペース版と同一。サーバー呼び出しは
@@ -5363,8 +5363,16 @@
     if (input.autoSaveFailed || input.preserveCorruptDraft) {
       return { kind: "failed", label: "保存失敗", dot: "red", handoverDue };
     }
-    if (input.saving) {
+    if (input.saving || input.driveSaving) {
       return { kind: "saving", label: "保存中…", dot: "saving", handoverDue };
+    }
+    if (input.drivePending) {
+      return {
+        kind: "drive-pending",
+        label: "未送信あり（オフライン）",
+        dot: "yellow",
+        handoverDue
+      };
     }
     if (handoverDue) {
       return { kind: "handover-due", label: "保存済", dot: "yellow", handoverDue };
@@ -5377,6 +5385,8 @@
         return "保存状態: 保存失敗。自動保存できていません。タップして対処方法を開く";
       case "saving":
         return "保存状態: 保存中。タップして詳細を開く";
+      case "drive-pending":
+        return "保存状態: ドライブへ未送信の変更があります。タップして詳細を開く";
       case "handover-due":
         return "保存状態: 保存済。引き継ぎ用データ保存をおすすめします。タップして詳細を開く";
       default:
@@ -5427,8 +5437,94 @@
     };
   }
 
-  // ../../ts-spaces/smart-timetable/server/src/engine/annualRollover.ts
+  // ../../ts-spaces/smart-timetable/server/src/engine/driveSync.ts
+  var driveSaveDelayMs = 5000;
+  var DRIVE_ENVELOPE_MAX_BYTES = 8 * 1024 * 1024;
   function isPlainObject11(v) {
+    return typeof v === "object" && v !== null && !Array.isArray(v);
+  }
+  function buildDriveEnvelope(data, deviceId, appVersion, now) {
+    return {
+      data,
+      meta: {
+        updatedAt: (now ?? new Date).toISOString(),
+        deviceId,
+        appVersion
+      }
+    };
+  }
+  function parseDriveEnvelope(raw) {
+    try {
+      if (!isPlainObject11(raw))
+        return null;
+      if (!isPlainObject11(raw.data))
+        return null;
+      if (!isPlainObject11(raw.meta))
+        return null;
+      const { updatedAt, deviceId, appVersion } = raw.meta;
+      if (typeof updatedAt !== "string")
+        return null;
+      if (Number.isNaN(Date.parse(updatedAt)))
+        return null;
+      if (typeof deviceId !== "string")
+        return null;
+      if (typeof appVersion !== "string")
+        return null;
+      return {
+        data: raw.data,
+        meta: { updatedAt, deviceId, appVersion }
+      };
+    } catch {
+      return null;
+    }
+  }
+  function shouldDriveSave(args) {
+    const delayMs = args.delayMs ?? driveSaveDelayMs;
+    if (args.now - args.lastChangeAt < delayMs)
+      return false;
+    if (args.lastAttemptAt !== null && args.now - args.lastAttemptAt < delayMs) {
+      return false;
+    }
+    return true;
+  }
+  var SNAPSHOT_FILE_NAME_PATTERN = /^(\d{4})-(\d{2})-(\d{2}) (\d{2})(\d{2}) (.+)\.json$/;
+  function parseSnapshotFileName(fileName) {
+    const m = SNAPSHOT_FILE_NAME_PATTERN.exec(fileName);
+    if (!m)
+      return null;
+    const [, year, month, day, hour, minute, memo] = m;
+    const mo = Number(month);
+    const d = Number(day);
+    const h = Number(hour);
+    const mi = Number(minute);
+    if (mo < 1 || mo > 12)
+      return null;
+    if (d < 1 || d > 31)
+      return null;
+    if (h > 23 || mi > 59)
+      return null;
+    return {
+      dateText: `${year}-${month}-${day}`,
+      timeText: `${hour}${minute}`,
+      memo
+    };
+  }
+  function resolveStartupSource(args) {
+    const { server, localExists, baseUpdatedAt } = args;
+    if (server === null && !localExists)
+      return "fresh";
+    if (server !== null && !localExists)
+      return "server";
+    if (server === null && localExists)
+      return "local";
+    if (server !== null && server.meta.updatedAt === baseUpdatedAt) {
+      return "local";
+    }
+    return "choice";
+  }
+
+  // ../../ts-spaces/smart-timetable/server/src/engine/annualRollover.ts
+  function isPlainObject12(v) {
     return !!v && typeof v === "object" && !Array.isArray(v);
   }
   function num5(v) {
@@ -5443,8 +5539,8 @@
   }
   function sanitizeClassCounts(grades, fallback = {}) {
     const out = {};
-    const source = isPlainObject11(grades) ? grades : {};
-    const base = isPlainObject11(fallback) ? fallback : {};
+    const source = isPlainObject12(grades) ? grades : {};
+    const base = isPlainObject12(fallback) ? fallback : {};
     const keys = new Set([...Object.keys(base), ...Object.keys(source)]);
     keys.forEach((g) => {
       const raw = source[g] !== undefined ? source[g] : base[g];
@@ -5605,7 +5701,7 @@
     const activeClasses = activeClassList(state);
     const activeSet = new Set(activeClasses);
     const oldTeachers = Array.isArray(state.teachers) ? state.teachers : [];
-    const teacherIdsWithNg = new Set(oldTeachers.filter((t) => isPlainObject11(t?.ngTimes) && Object.keys(t.ngTimes).length > 0 || Array.isArray(t?.workdayPattern) && t.workdayPattern.length > 0).map((t) => t.id));
+    const teacherIdsWithNg = new Set(oldTeachers.filter((t) => isPlainObject12(t?.ngTimes) && Object.keys(t.ngTimes).length > 0 || Array.isArray(t?.workdayPattern) && t.workdayPattern.length > 0).map((t) => t.id));
     let keptTeachers = 0;
     let removedTeachers = 0;
     let addedTeachers = 0;
@@ -5620,7 +5716,7 @@
       if (!keepNg) {
         t.ngTimes = {};
         delete t.workdayPattern;
-      } else if (!isPlainObject11(t.ngTimes)) {
+      } else if (!isPlainObject12(t.ngTimes)) {
         t.ngTimes = {};
       }
       t.assignments = [];
@@ -5673,7 +5769,7 @@
       state.teachers = remaining;
     }
     const ngTimesResetTeachers = keepNg ? 0 : state.teachers.filter((t) => teacherIdsWithNg.has(t.id)).length;
-    if (!isPlainObject11(state.classAssignments))
+    if (!isPlainObject12(state.classAssignments))
       state.classAssignments = {};
     let orphanClassAssignmentsRemoved = 0;
     Object.keys(state.classAssignments).forEach((cls) => {
@@ -5686,7 +5782,7 @@
     let specialistAssignmentsReset = 0;
     let fixedTimesCleared = 0;
     activeClasses.forEach((cls) => {
-      if (!isPlainObject11(state.classAssignments[cls])) {
+      if (!isPlainObject12(state.classAssignments[cls])) {
         state.classAssignments[cls] = { homeroom: "", overrides: {} };
       }
       const cd = state.classAssignments[cls];
@@ -5694,11 +5790,11 @@
       if (oldHomeroom)
         homeroomsCleared++;
       cd.homeroom = "";
-      if (!isPlainObject11(cd.overrides))
+      if (!isPlainObject12(cd.overrides))
         cd.overrides = {};
       Object.keys(cd.overrides).forEach((subjectId) => {
         const ovr = cd.overrides[subjectId];
-        if (!isPlainObject11(ovr)) {
+        if (!isPlainObject12(ovr)) {
           delete cd.overrides[subjectId];
           return;
         }
@@ -5722,7 +5818,7 @@
     let specialBlockTeachersCleared = 0;
     const blocks = Array.isArray(state.specialBlocks) ? state.specialBlocks : [];
     state.specialBlocks = blocks.filter((b) => {
-      if (!isPlainObject11(b))
+      if (!isPlainObject12(b))
         return false;
       const targets = Array.isArray(b.targets) ? b.targets : [];
       const keptTargets = isWholeGradeBlock(b) ? gradeClasses(state, b.grade).filter((cls) => activeSet.has(cls)) : targets.filter((cls) => activeSet.has(cls));
@@ -5744,7 +5840,7 @@
         b.room = "通常教室";
         b.grade = parseInt(String(keptTargets[0] || "").split("-")[0] || "", 10) || b.grade;
       }
-      if (isPlainObject11(b.classTeachers)) {
+      if (isPlainObject12(b.classTeachers)) {
         specialBlockTeachersCleared += Object.keys(b.classTeachers).length;
         b.classTeachers = {};
       }
@@ -5766,7 +5862,7 @@
       scoreCard: null,
       reportDetails: null
     };
-    if (isPlainObject11(state.marathon)) {
+    if (isPlainObject12(state.marathon)) {
       state.marathon = { active: false, target: 0, maxGen: 10, currentGen: 1, relaxRules: false };
     }
     state.scheduleHistory = [];
@@ -6226,7 +6322,7 @@
   // ../../ts-spaces/smart-timetable/server/src/engine/swapAssist.ts
   var SWAP_DAYS = ["月", "火", "水", "木", "金", "土", "日"];
   var SWAP_CHAIN_LIMIT_PER_PARTNER = 3;
-  function isPlainObject12(v) {
+  function isPlainObject13(v) {
     return !!v && typeof v === "object" && !Array.isArray(v);
   }
   function lessonLength(lesson) {
@@ -6267,12 +6363,12 @@
   }
   function collectPlaced(grid) {
     const placed = new Map;
-    if (!isPlainObject12(grid))
+    if (!isPlainObject13(grid))
       return placed;
     const cellsById = new Map;
     for (const day of Object.keys(grid)) {
       const dayObj = grid[day];
-      if (!isPlainObject12(dayObj))
+      if (!isPlainObject13(dayObj))
         continue;
       for (const periodKey of Object.keys(dayObj)) {
         const period = parseInt(periodKey, 10);
@@ -6280,7 +6376,7 @@
         if (!Number.isFinite(period) || !Array.isArray(cell))
           continue;
         for (const lesson of cell) {
-          if (!isPlainObject12(lesson) || lesson.id === undefined)
+          if (!isPlainObject13(lesson) || lesson.id === undefined)
             continue;
           const id = String(lesson.id);
           if (!cellsById.has(id))
@@ -6310,22 +6406,22 @@
   }
   function boardDays(state, grid) {
     const present = new Set;
-    if (isPlainObject12(state?.periods)) {
+    if (isPlainObject13(state?.periods)) {
       Object.values(state.periods).forEach((byDay) => {
-        if (isPlainObject12(byDay))
+        if (isPlainObject13(byDay))
           Object.keys(byDay).forEach((d) => present.add(d));
       });
     }
-    if (isPlainObject12(grid))
+    if (isPlainObject13(grid))
       Object.keys(grid).forEach((d) => present.add(d));
     const days = SWAP_DAYS.filter((d) => present.has(d));
     return days.length > 0 ? days : ["月", "火", "水", "木", "金"];
   }
   function boardMaxPeriod(state, grid) {
     let max = 0;
-    if (isPlainObject12(state?.periods)) {
+    if (isPlainObject13(state?.periods)) {
       Object.values(state.periods).forEach((byDay) => {
-        if (!isPlainObject12(byDay))
+        if (!isPlainObject13(byDay))
           return;
         Object.values(byDay).forEach((v) => {
           const n = parseInt(v, 10);
@@ -6334,9 +6430,9 @@
         });
       });
     }
-    if (isPlainObject12(grid)) {
+    if (isPlainObject13(grid)) {
       Object.values(grid).forEach((dayObj) => {
-        if (!isPlainObject12(dayObj))
+        if (!isPlainObject13(dayObj))
           return;
         Object.keys(dayObj).forEach((k) => {
           const n = parseInt(k, 10);
@@ -6362,7 +6458,7 @@
       for (const cls of lesson.targets || []) {
         const grade = String(cls).split("-")[0] ?? "";
         const gradePeriods = state?.periods?.[grade];
-        if (isPlainObject12(gradePeriods)) {
+        if (isPlainObject13(gradePeriods)) {
           const limit = parseInt(gradePeriods[day], 10);
           if (!Number.isFinite(limit) || limit <= 0 || p > limit)
             return true;
@@ -6390,16 +6486,16 @@
     }
     const cellMap = new Map;
     const key = (day, period) => `${day}-${period}`;
-    if (isPlainObject12(grid)) {
+    if (isPlainObject13(grid)) {
       for (const day of Object.keys(grid)) {
         const dayObj = grid[day];
-        if (!isPlainObject12(dayObj))
+        if (!isPlainObject13(dayObj))
           continue;
         for (const periodKey of Object.keys(dayObj)) {
           const cell = dayObj[periodKey];
           if (!Array.isArray(cell))
             continue;
-          const kept = cell.filter((l) => !isPlainObject12(l) || !movedIds.has(String(l.id)));
+          const kept = cell.filter((l) => !isPlainObject13(l) || !movedIds.has(String(l.id)));
           cellMap.set(key(day, parseInt(periodKey, 10)), [...kept]);
         }
       }
@@ -6423,7 +6519,7 @@
         const others = [];
         const seen = new Set;
         for (const l of cell) {
-          if (!isPlainObject12(l) || String(l.id) === move.id || seen.has(String(l.id))) {
+          if (!isPlainObject13(l) || String(l.id) === move.id || seen.has(String(l.id))) {
             continue;
           }
           seen.add(String(l.id));
@@ -6444,7 +6540,7 @@
           let used = 0;
           const counted = new Set;
           for (const l of cell) {
-            if (!isPlainObject12(l) || counted.has(String(l.id)))
+            if (!isPlainObject13(l) || counted.has(String(l.id)))
               continue;
             counted.add(String(l.id));
             used += lessonRooms(l).filter((r) => r === room).length;
@@ -6484,9 +6580,9 @@
     return { eligible: false, reason, source: null, candidates: [], excludedLockedCount: 0 };
   }
   function swapAssistCandidates(state, board, activePatternId, lessonId) {
-    const schedules = isPlainObject12(board?.schedules) ? board.schedules : {};
+    const schedules = isPlainObject13(board?.schedules) ? board.schedules : {};
     const activeGrid = schedules[activePatternId];
-    if (!isPlainObject12(activeGrid)) {
+    if (!isPlainObject13(activeGrid)) {
       return ineligible("配置済みのコマを選んでください。");
     }
     const placed = collectPlaced(activeGrid);
@@ -6510,7 +6606,7 @@
     }
     const config = normalizeWeekPatterns(state?.weekPatterns);
     const multiPattern = config.mode === "multi";
-    const patternIds = multiPattern ? config.patterns.map((p) => p.id).filter((id) => isPlainObject12(schedules[id])) : [activePatternId];
+    const patternIds = multiPattern ? config.patterns.map((p) => p.id).filter((id) => isPlainObject13(schedules[id])) : [activePatternId];
     const appliesToAllPatterns = multiPattern && source.scope === "common";
     const checkPatternIds = appliesToAllPatterns ? patternIds : [activePatternId];
     const days = boardDays(state, activeGrid);
@@ -6650,22 +6746,22 @@
       moves.push({ id: matched.partnerId, to: matched.partnerTo });
     }
     const schedules = board.schedules;
-    const gridIds = matched.appliesToAllPatterns ? Object.keys(schedules).filter((id) => isPlainObject12(schedules[id])) : [activePatternId];
+    const gridIds = matched.appliesToAllPatterns ? Object.keys(schedules).filter((id) => isPlainObject13(schedules[id])) : [activePatternId];
     for (const gridId of gridIds) {
       const grid = schedules[gridId];
-      if (!isPlainObject12(grid))
+      if (!isPlainObject13(grid))
         continue;
       const objects = new Map;
       for (const day of Object.keys(grid)) {
         const dayObj = grid[day];
-        if (!isPlainObject12(dayObj))
+        if (!isPlainObject13(dayObj))
           continue;
         for (const periodKey of Object.keys(dayObj)) {
           const cell = dayObj[periodKey];
           if (!Array.isArray(cell))
             continue;
           for (const lesson of cell) {
-            if (isPlainObject12(lesson) && moves.some((m) => m.id === String(lesson.id))) {
+            if (isPlainObject13(lesson) && moves.some((m) => m.id === String(lesson.id))) {
               if (!objects.has(String(lesson.id)))
                 objects.set(String(lesson.id), lesson);
             }
@@ -6674,13 +6770,13 @@
       }
       for (const day of Object.keys(grid)) {
         const dayObj = grid[day];
-        if (!isPlainObject12(dayObj))
+        if (!isPlainObject13(dayObj))
           continue;
         for (const periodKey of Object.keys(dayObj)) {
           const cell = dayObj[periodKey];
           if (!Array.isArray(cell))
             continue;
-          dayObj[periodKey] = cell.filter((l) => !isPlainObject12(l) || !objects.has(String(l.id)));
+          dayObj[periodKey] = cell.filter((l) => !isPlainObject13(l) || !objects.has(String(l.id)));
         }
       }
       for (const move of moves) {
@@ -6691,7 +6787,7 @@
         lesson.slot = { patternId: gridId, day: move.to.day, period: move.to.period };
         lesson.placementId = `pl_${gridId}_${move.id}`;
         const len = lessonLength(lesson);
-        if (!isPlainObject12(grid[move.to.day]))
+        if (!isPlainObject13(grid[move.to.day]))
           grid[move.to.day] = {};
         for (let i = 0;i < len; i++) {
           const p = move.to.period + i;
@@ -7078,6 +7174,8 @@
   var STORAGE_KEY_BACKUP_GENERATIONS = "tt_v17_4_0_backup_generations";
   var STORAGE_KEY_LAST_SAVED_AT = "tt_v17_4_0_last_saved_at";
   var STORAGE_KEY_VERSION_HISTORY = "tt_v17_4_0_version_history";
+  var STORAGE_KEY_DRIVE_DEVICE_ID = "tt_v17_4_0_drive_device_id";
+  var STORAGE_KEY_DRIVE_BASE_UPDATED_AT = "tt_v17_4_0_drive_base_updated_at";
   function localDateKey(d) {
     const pad = (n) => String(n).padStart(2, "0");
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -7158,6 +7256,8 @@
       autoSaveFailed,
       preserveCorruptDraft,
       saving: saveBadgeSaving,
+      drivePending,
+      driveSaving,
       lastExportAt: readLastExportAt(),
       now: new Date
     });
@@ -7174,6 +7274,8 @@
     const base = "min-w-[84px] px-2.5 py-1.5 rounded-lg shadow-sm text-[11px] font-black border transition-[background-color,color,border-color,scale] duration-150 ease-out enabled:active:scale-[0.96] flex items-center justify-center gap-1.5";
     if (badge.kind === "failed")
       return `${base} bg-rose-600 hover:bg-rose-700 text-white border-rose-700`;
+    if (badge.kind === "drive-pending")
+      return `${base} bg-amber-50 dark:bg-amber-900/40 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-slate-700 dark:text-amber-100 border-amber-300 dark:border-amber-700`;
     if (badge.kind === "handover-due")
       return `${base} bg-amber-50 dark:bg-amber-900/40 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-slate-700 dark:text-amber-100 border-amber-300 dark:border-amber-700`;
     return `${base} bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700`;
@@ -7282,6 +7384,7 @@
         saveBadgeSaving = false;
         updateSaveBadge();
       }
+      scheduleDriveSave();
       return true;
     };
     try {
@@ -7323,6 +7426,272 @@
       updateSaveBadge();
       return false;
     }
+  }
+  var DRIVE_APP_VERSION = "17.19.0";
+  function isGasEnvironment() {
+    return typeof google !== "undefined" && !!(google.script && google.script.run);
+  }
+  function getDriveDeviceId() {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_DRIVE_DEVICE_ID);
+      if (saved)
+        return saved;
+    } catch (e) {}
+    let id = "";
+    try {
+      const bytes = new Uint8Array(8);
+      if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+        crypto.getRandomValues(bytes);
+        id = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      }
+    } catch (e) {}
+    if (!id)
+      id = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const deviceId = "dev_" + id;
+    try {
+      localStorage.setItem(STORAGE_KEY_DRIVE_DEVICE_ID, deviceId);
+    } catch (e) {}
+    return deviceId;
+  }
+  function readDriveBaseUpdatedAt() {
+    try {
+      return localStorage.getItem(STORAGE_KEY_DRIVE_BASE_UPDATED_AT);
+    } catch (e) {
+      return null;
+    }
+  }
+  function writeDriveBaseUpdatedAt(value) {
+    try {
+      if (value)
+        localStorage.setItem(STORAGE_KEY_DRIVE_BASE_UPDATED_AT, value);
+      else
+        localStorage.removeItem(STORAGE_KEY_DRIVE_BASE_UPDATED_AT);
+    } catch (e) {}
+  }
+  var drivePending = false;
+  var driveSaving = false;
+  var driveLastChangeAt = 0;
+  var driveLastAttemptAt = null;
+  var driveLastSentJson = null;
+  var driveSaveTimer = null;
+  var driveConflictHold = false;
+  var driveLocalDraftValid = false;
+  var driveStartupResolved = false;
+  var pendingDriveStartupEnvelope = null;
+  function scheduleDriveSave() {
+    if (!isGasEnvironment() || !driveStartupResolved)
+      return;
+    if (driveConflictHold) {
+      driveConflictHold = false;
+    }
+    driveLastChangeAt = Date.now();
+    const json = JSON.stringify(serializeState(state));
+    if (json === driveLastSentJson) {
+      drivePending = false;
+      updateSaveBadge();
+      return;
+    }
+    drivePending = true;
+    updateSaveBadge();
+    if (driveSaveTimer)
+      clearTimeout(driveSaveTimer);
+    driveSaveTimer = setTimeout(() => {
+      driveSaveTimer = null;
+      tryDriveSave(false);
+    }, driveSaveDelayMs);
+  }
+  async function tryDriveSave(force) {
+    if (!isGasEnvironment() || !driveStartupResolved)
+      return;
+    if (driveSaving || driveConflictHold)
+      return;
+    const now = Date.now();
+    if (!force && !shouldDriveSave({ now, lastChangeAt: driveLastChangeAt, lastAttemptAt: driveLastAttemptAt, delayMs: driveSaveDelayMs })) {
+      if (driveSaveTimer)
+        clearTimeout(driveSaveTimer);
+      driveSaveTimer = setTimeout(() => {
+        driveSaveTimer = null;
+        tryDriveSave(false);
+      }, driveSaveDelayMs);
+      return;
+    }
+    const data = serializeState(state);
+    const json = JSON.stringify(data);
+    if (!force && json === driveLastSentJson) {
+      drivePending = false;
+      updateSaveBadge();
+      return;
+    }
+    driveSaving = true;
+    driveLastAttemptAt = now;
+    updateSaveBadge();
+    let result = null;
+    try {
+      const envelope = buildDriveEnvelope(data, getDriveDeviceId(), DRIVE_APP_VERSION, new Date);
+      result = await callServer({ action: "driveSave", envelope, baseUpdatedAt: readDriveBaseUpdatedAt(), force: !!force });
+    } catch (e) {
+      result = { success: false, message: String(e && e.message || e) };
+    }
+    driveSaving = false;
+    if (result && result.success) {
+      driveLastSentJson = json;
+      drivePending = false;
+      if (result.serverUpdatedAt)
+        writeDriveBaseUpdatedAt(result.serverUpdatedAt);
+      updateSaveBadge();
+      return;
+    }
+    if (result && result.conflict) {
+      driveConflictHold = true;
+      updateSaveBadge();
+      showDriveConflictDialog(result);
+      return;
+    }
+    drivePending = true;
+    updateSaveBadge();
+  }
+  function flushDriveSave() {
+    if (!isGasEnvironment() || !driveStartupResolved || !drivePending)
+      return;
+    driveLastChangeAt = Date.now() - driveSaveDelayMs;
+    driveLastAttemptAt = null;
+    tryDriveSave(false);
+  }
+  function applyDriveEnvelope(envelope, toastMessage, updateBase) {
+    try {
+      Object.keys(state).forEach((k) => {
+        delete state[k];
+      });
+      Object.assign(state, deserializeState(deepClone4(envelope.data)));
+      state.initialized = true;
+      forceInitState();
+      resetScheduleHistory();
+      render();
+      if (updateBase) {
+        writeDriveBaseUpdatedAt(envelope.meta.updatedAt);
+        driveLastSentJson = JSON.stringify(serializeState(state));
+        drivePending = false;
+      }
+      driveConflictHold = false;
+      autoSaveDraft();
+      updateSaveBadge();
+      if (toastMessage)
+        showToast(toastMessage, "success");
+      return true;
+    } catch (e) {
+      showToast("サーバーのデータを読み込めませんでした", "error");
+      return false;
+    }
+  }
+  function showDriveConflictDialog(result) {
+    const when = result.serverUpdatedAt ? formatSaveDateTime(new Date(result.serverUpdatedAt), new Date) : "不明";
+    const device = result.serverDeviceId ? esc(result.serverDeviceId) : "不明";
+    let h = modalHeaderHtml("☁️ 他の端末で保存されました", "text-amber-700 dark:text-amber-300", true, true);
+    h += `<p class="text-sm font-bold text-slate-700 dark:text-slate-200 leading-relaxed">他の端末で保存されました（${esc(when)}・端末 ${device}）。この端末の変更はまだドライブへ送られていません。どうしますか？</p>`;
+    h += `<div class="mt-5 flex flex-wrap justify-end gap-2 shrink-0">
+    <button onclick="actions.closeModal()" class="px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">キャンセル</button>
+    <button onclick="actions.loadDriveServerData()" class="px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">サーバーのものを読み込む</button>
+    <button onclick="actions.forceDriveSave()" class="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-black text-sm shadow-md transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">上書きする</button>
+  </div>`;
+    showModal(h);
+  }
+  function showDriveStartupChoiceDialog(envelope) {
+    const when = formatSaveDateTime(new Date(envelope.meta.updatedAt), new Date);
+    let h = modalHeaderHtml("☁️ どちらの時間割を使いますか", "text-sky-700 dark:text-sky-300", true, true);
+    h += `<p class="text-sm font-bold text-slate-700 dark:text-slate-200 leading-relaxed">ドライブに ${esc(when)} の保存があります。この端末にも保存があります。どちらを使いますか？</p>`;
+    h += `<div class="mt-5 flex flex-wrap justify-end gap-2 shrink-0">
+    <button onclick="actions.chooseDriveLocal()" class="px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">この端末のものを使う</button>
+    <button onclick="actions.chooseDriveServer()" class="px-5 py-2.5 bg-sky-600 hover:bg-sky-700 text-white rounded-xl font-black text-sm shadow-md transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">サーバーのものを読み込む</button>
+  </div>`;
+    showModal(h);
+  }
+  async function driveStartupSync() {
+    if (!isGasEnvironment()) {
+      driveStartupResolved = true;
+      return;
+    }
+    let result = null;
+    try {
+      result = await callServer({ action: "driveLoad" });
+    } catch (e) {
+      result = { success: false, message: String(e && e.message || e) };
+    }
+    if (!result || !result.success) {
+      showToast("ドライブの自動保存を読み込めませんでした。ローカルの内容で続けます", "error");
+      driveStartupResolved = true;
+      updateSaveBadge();
+      return;
+    }
+    const envelope = result.found ? parseDriveEnvelope(result.envelope) : null;
+    if (result.found && !envelope) {
+      showToast("サーバーの自動保存ファイルが壊れています。上書きしません", "error");
+      driveConflictHold = true;
+      driveStartupResolved = true;
+      updateSaveBadge();
+      return;
+    }
+    const localExists = driveLocalDraftValid;
+    const source = resolveStartupSource({ server: envelope, localExists, baseUpdatedAt: readDriveBaseUpdatedAt(), localLastSavedAt: lastSavedAt });
+    if (source === "server") {
+      applyDriveEnvelope(envelope, "サーバーの自動保存を読み込みました", true);
+      driveStartupResolved = true;
+    } else if (source === "local") {
+      driveStartupResolved = true;
+      driveLastChangeAt = Date.now() - driveSaveDelayMs;
+      driveLastAttemptAt = null;
+      tryDriveSave(false);
+    } else if (source === "fresh") {
+      driveStartupResolved = true;
+    } else {
+      pendingDriveStartupEnvelope = envelope;
+      showDriveStartupChoiceDialog(envelope);
+    }
+    updateSaveBadge();
+  }
+  async function refreshDriveSnapshotList() {
+    const el = document.getElementById("drive-snapshot-list");
+    if (!el)
+      return;
+    let result = null;
+    try {
+      result = await callServer({ action: "driveListSnapshots" });
+    } catch (e) {
+      result = { success: false };
+    }
+    if (!result || !result.success) {
+      el.innerHTML = '<span class="text-rose-600 dark:text-rose-400">一覧を読み込めませんでした</span>';
+      return;
+    }
+    const list = result.snapshots || [];
+    if (list.length === 0) {
+      el.textContent = "保存済みの引き継ぎファイルはまだありません";
+      return;
+    }
+    el.innerHTML = list.map((s) => {
+      const parsed = parseSnapshotFileName(s.fileName);
+      const when = parsed ? `${parsed.dateText} ${parsed.timeText.slice(0, 2)}:${parsed.timeText.slice(2)}` : esc(s.fileName);
+      const memo = parsed ? parsed.memo : "";
+      return `<div class="flex items-center gap-2 py-1.5 border-t border-sky-200 dark:border-sky-800 first:border-t-0">
+      <span class="flex-1 min-w-0"><span class="block text-slate-700 dark:text-slate-200">${esc(when)}</span><span class="block truncate text-slate-500 dark:text-slate-400">${esc(memo)}</span></span>
+      <button onclick="actions.confirmLoadDriveSnapshot('${escJs(s.fileName)}')" class="shrink-0 px-3 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-lg font-black transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">読み込む</button>
+      <button onclick="actions.confirmDeleteDriveSnapshot('${escJs(s.fileName)}')" aria-label="引き継ぎファイルを削除" class="shrink-0 px-3 py-1.5 bg-white dark:bg-slate-800 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300 rounded-lg font-black transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">削除</button>
+    </div>`;
+    }).join("");
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("beforeunload", () => {
+      flushDriveSave();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden)
+        flushDriveSave();
+    });
+    window.addEventListener("online", () => {
+      if (!isGasEnvironment() || !driveStartupResolved || !drivePending)
+        return;
+      driveLastChangeAt = Date.now() - driveSaveDelayMs;
+      tryDriveSave(false);
+    });
   }
   function readBackupGenerations() {
     try {
@@ -7489,6 +7858,8 @@
       autoSaveFailed,
       preserveCorruptDraft,
       saving: saveBadgeSaving,
+      drivePending,
+      driveSaving,
       lastSavedAt,
       lastExportAt,
       now,
@@ -8130,6 +8501,7 @@
       ensurePatternBoard();
   }
   function load() {
+    driveLocalDraftValid = false;
     const corrupt = {};
     let rawDraft = null, rawSlots = null;
     let parsedDraft = null, parsedSlots = null;
@@ -8190,6 +8562,7 @@
     }
     if (parsedDraft) {
       Object.assign(state, deserializeState(parsedDraft));
+      driveLocalDraftValid = true;
     } else {
       const hasSlotData = Array.isArray(parsedSlots) && parsedSlots.some((slot) => slot && slot.data && typeof slot.data === "object");
       state.initialized = resolveInitialInitialized({ hasDraft: false, hasSlotData });
@@ -8223,6 +8596,8 @@
     } else if (corruptKeys.length > 0) {
       showToast(corruptBackupFailed ? "破損データの退避に失敗しました。元の保存データは上書きせず残しています" : "破損データを退避して初期化しました", "error");
     }
+    if (isGasEnvironment())
+      driveStartupSync();
   }
   var toastTimer = null;
   function showToast(msg, type = "info") {
@@ -8525,7 +8900,7 @@
   }
   function buildHokyoLinkData() {
     ensurePatternBoard();
-    return buildHokyoLinkDataFromState(state, { appVersion: "17.18.0" });
+    return buildHokyoLinkDataFromState(state, { appVersion: "17.19.0" });
   }
   function findLessonById(id) {
     if (state.generatedSchedule) {
@@ -11263,6 +11638,8 @@
         autoSaveFailed,
         preserveCorruptDraft,
         saving: saveBadgeSaving,
+        drivePending,
+        driveSaving,
         lastSavedAt,
         lastExportAt,
         now: new Date,
@@ -11318,12 +11695,25 @@
                     <span aria-hidden="true" class="shrink-0 font-black text-slate-400 dark:text-slate-500 mt-0.5">›</span>
                 </span>
             </button>`).join("");
+      if (isGasEnvironment()) {
+        h += `<div id="drive-save-section" class="shrink-0 w-full border rounded-2xl p-3.5 bg-sky-50 dark:bg-sky-900/20 border-sky-300 dark:border-sky-700">
+                <span class="flex items-center gap-1.5 font-black text-slate-800 dark:text-slate-100">☁️ ドライブへ保存（引き継ぎ）</span>
+                <span class="block text-xs font-normal text-slate-500 dark:text-slate-400 leading-snug mt-0.5">日付とメモつきでドライブへ別ファイルとして残します。端末を変えても読み込めます。</span>
+                <div class="flex gap-2 mt-2.5">
+                    <input id="drive-snapshot-memo" type="text" maxlength="100" placeholder="メモ（例：2学期の時間割）" aria-label="引き継ぎ保存のメモ" class="flex-1 min-w-0 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-xl text-sm font-bold text-slate-800 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-bold" />
+                    <button onclick="actions.saveDriveSnapshot()" class="shrink-0 px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-xl font-black text-sm shadow-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">ドライブへ保存</button>
+                </div>
+                <div id="drive-snapshot-list" class="mt-2.5 text-xs font-bold text-slate-500 dark:text-slate-400">読み込み中…</div>
+            </div>`;
+      }
       h += `</div>`;
       h += `<div class="mt-4 flex flex-wrap justify-end gap-2 shrink-0">
             <button onclick="actions.openAppMenu()" class="px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">メニューに戻る</button>
             <button onclick="actions.closeModal()" class="px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">閉じる</button>
         </div>`;
       showModal(h);
+      if (isGasEnvironment())
+        refreshDriveSnapshotList();
     },
     saveHubSelect: (id) => {
       if (id === "current-status") {
@@ -11336,6 +11726,122 @@
       } else if (id === "handover-file") {
         actions.startExportData();
       }
+    },
+    saveDriveSnapshot: async () => {
+      const input = document.getElementById("drive-snapshot-memo");
+      const memo = input ? input.value : "";
+      let result = null;
+      try {
+        const envelope = buildDriveEnvelope(serializeState(state), getDriveDeviceId(), DRIVE_APP_VERSION, new Date);
+        result = await callServer({ action: "driveSaveSnapshot", envelope, memo });
+      } catch (e) {
+        result = { success: false, message: String(e && e.message || e) };
+      }
+      if (result && result.success) {
+        showToast(`ドライブへ保存しました（${result.fileName}）`, "success");
+        if (input)
+          input.value = "";
+        refreshDriveSnapshotList();
+      } else {
+        showToast(`ドライブへの保存に失敗しました${result && result.message ? `（${result.message}）` : ""}`, "error");
+      }
+    },
+    confirmLoadDriveSnapshot: (fileName) => {
+      const parsed = parseSnapshotFileName(fileName);
+      const label = parsed ? `${parsed.dateText} ${parsed.timeText.slice(0, 2)}:${parsed.timeText.slice(2)}「${parsed.memo}」` : fileName;
+      let h = modalHeaderHtml("☁️ ドライブの引き継ぎファイルを読み込む", "text-sky-700 dark:text-sky-300", true, true);
+      h += `<p class="text-sm font-bold text-slate-700 dark:text-slate-200 leading-relaxed">${esc(label)}の状態へ置き換えます。<br>現在の状態は「スナップショット読み込み前」としてバージョン履歴に先に残すので、後から戻すこともできます。</p>`;
+      h += `<div class="mt-5 flex flex-wrap justify-end gap-2 shrink-0">
+            <button onclick="actions.openSaveHub()" class="px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">戻る</button>
+            <button onclick="actions.executeLoadDriveSnapshot('${escJs(fileName)}')" class="px-5 py-2.5 bg-sky-600 hover:bg-sky-700 text-white rounded-xl font-black text-sm shadow-md transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">読み込む</button>
+        </div>`;
+      showModal(h);
+    },
+    executeLoadDriveSnapshot: async (fileName) => {
+      let result = null;
+      try {
+        result = await callServer({ action: "driveLoadSnapshot", fileName });
+      } catch (e) {
+        result = { success: false };
+      }
+      const envelope = result && result.success && result.envelope ? parseDriveEnvelope(result.envelope) : null;
+      if (!envelope) {
+        showToast("スナップショットを読み込めませんでした", "error");
+        return;
+      }
+      const saved = saveVersionHistoryEntry("スナップショット読み込み前");
+      if (!saved.ok) {
+        showToast(storageFailureMessage("保存", saved.quota, saved.cause), "error");
+        return;
+      }
+      applyDriveEnvelope(envelope, "ドライブの引き継ぎファイルを読み込みました", false);
+      actions.openSaveHub();
+    },
+    confirmDeleteDriveSnapshot: (fileName) => {
+      const parsed = parseSnapshotFileName(fileName);
+      const label = parsed ? `${parsed.dateText} ${parsed.timeText.slice(0, 2)}:${parsed.timeText.slice(2)}「${parsed.memo}」` : fileName;
+      let h = modalHeaderHtml("\uD83D\uDDD1️ ドライブの引き継ぎファイルを削除", "text-rose-700 dark:text-rose-300", true, true);
+      h += `<p class="text-sm font-bold text-slate-700 dark:text-slate-200 leading-relaxed">${esc(label)}をドライブから削除します。この操作は元に戻せません。</p>`;
+      h += `<div class="mt-5 flex flex-wrap justify-end gap-2 shrink-0">
+            <button onclick="actions.openSaveHub()" class="px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-sm transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">戻る</button>
+            <button onclick="actions.executeDeleteDriveSnapshot('${escJs(fileName)}')" class="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-black text-sm shadow-md transition-[background-color,scale] duration-150 ease-out enabled:active:scale-[0.96]">削除する</button>
+        </div>`;
+      showModal(h);
+    },
+    executeDeleteDriveSnapshot: async (fileName) => {
+      let result = null;
+      try {
+        result = await callServer({ action: "driveDeleteSnapshot", fileName });
+      } catch (e) {
+        result = { success: false };
+      }
+      if (result && result.success)
+        showToast("ドライブの引き継ぎファイルを削除しました", "success");
+      else
+        showToast(`削除に失敗しました${result && result.message ? `（${result.message}）` : ""}`, "error");
+      actions.openSaveHub();
+    },
+    chooseDriveServer: () => {
+      actions.closeModal();
+      const envelope = pendingDriveStartupEnvelope;
+      pendingDriveStartupEnvelope = null;
+      driveStartupResolved = true;
+      if (envelope)
+        applyDriveEnvelope(envelope, "サーバーの自動保存を読み込みました", true);
+      else
+        showToast("サーバーのデータを読み込めませんでした", "error");
+      updateSaveBadge();
+    },
+    chooseDriveLocal: () => {
+      actions.closeModal();
+      pendingDriveStartupEnvelope = null;
+      driveStartupResolved = true;
+      driveLastChangeAt = Date.now() - driveSaveDelayMs;
+      driveLastAttemptAt = null;
+      updateSaveBadge();
+      tryDriveSave(true);
+    },
+    loadDriveServerData: async () => {
+      actions.closeModal();
+      let result = null;
+      try {
+        result = await callServer({ action: "driveLoad" });
+      } catch (e) {
+        result = { success: false };
+      }
+      const envelope = result && result.success && result.found ? parseDriveEnvelope(result.envelope) : null;
+      if (envelope)
+        applyDriveEnvelope(envelope, "サーバーのものを読み込みました", true);
+      else
+        showToast("サーバーのデータを読み込めませんでした", "error");
+      updateSaveBadge();
+    },
+    forceDriveSave: () => {
+      actions.closeModal();
+      driveConflictHold = false;
+      driveLastChangeAt = Date.now() - driveSaveDelayMs;
+      driveLastAttemptAt = null;
+      tryDriveSave(true);
     },
     confirmRestartNew: () => {
       const teacherCount = (state.teachers || []).length;
@@ -12429,6 +12935,8 @@
         autoSaveFailed,
         preserveCorruptDraft,
         saving: saveBadgeSaving,
+        drivePending,
+        driveSaving,
         lastSavedAt,
         lastExportAt: readLastExportAt(),
         now: new Date,

@@ -1,5 +1,5 @@
 /**
- * 時間割NAVI Ver 17.18.0 (GAS版) — サーバー純粋モジュール一式。
+ * 時間割NAVI Ver 17.19.0 (GAS版) — サーバー純粋モジュール一式。
  * スペース版 server/src/engine/ と validation.ts を単一ソースとして
  * build/build.mjs でバンドル生成したファイル。直接編集しないこと。
  * 公開関数は globalThis.__TT 経由（generateSchedule / buildExportSheets /
@@ -4126,6 +4126,121 @@ ${subT}` + specialMark(l);
     };
   }
 
+  // ../../ts-spaces/smart-timetable/server/src/engine/driveSync.ts
+  var driveSaveDelayMs = 5000;
+  var DRIVE_ENVELOPE_MAX_BYTES = 8 * 1024 * 1024;
+  function isPlainObject9(v) {
+    return typeof v === "object" && v !== null && !Array.isArray(v);
+  }
+  function buildDriveEnvelope(data, deviceId, appVersion, now) {
+    return {
+      data,
+      meta: {
+        updatedAt: (now ?? new Date).toISOString(),
+        deviceId,
+        appVersion
+      }
+    };
+  }
+  function parseDriveEnvelope(raw) {
+    try {
+      if (!isPlainObject9(raw))
+        return null;
+      if (!isPlainObject9(raw.data))
+        return null;
+      if (!isPlainObject9(raw.meta))
+        return null;
+      const { updatedAt, deviceId, appVersion } = raw.meta;
+      if (typeof updatedAt !== "string")
+        return null;
+      if (Number.isNaN(Date.parse(updatedAt)))
+        return null;
+      if (typeof deviceId !== "string")
+        return null;
+      if (typeof appVersion !== "string")
+        return null;
+      return {
+        data: raw.data,
+        meta: { updatedAt, deviceId, appVersion }
+      };
+    } catch {
+      return null;
+    }
+  }
+  function checkDriveConflict(serverUpdatedAt, baseUpdatedAt) {
+    if (serverUpdatedAt === null)
+      return false;
+    if (baseUpdatedAt === null)
+      return true;
+    return serverUpdatedAt !== baseUpdatedAt;
+  }
+  function shouldDriveSave(args) {
+    const delayMs = args.delayMs ?? driveSaveDelayMs;
+    if (args.now - args.lastChangeAt < delayMs)
+      return false;
+    if (args.lastAttemptAt !== null && args.now - args.lastAttemptAt < delayMs) {
+      return false;
+    }
+    return true;
+  }
+  function sanitizeDriveMemo(memo) {
+    const cleaned = memo.replace(/[\\/:*?"<>|]/g, "").replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim().slice(0, 40);
+    return cleaned === "" ? "引き継ぎ保存" : cleaned;
+  }
+  function buildSnapshotFileName(memo, now) {
+    const jst = new Date(now.getTime() + 9 * 60 * 60 * 1000);
+    const pad = (n) => String(n).padStart(2, "0");
+    const dateText = `${jst.getUTCFullYear()}-${pad(jst.getUTCMonth() + 1)}-${pad(jst.getUTCDate())}`;
+    const timeText = `${pad(jst.getUTCHours())}${pad(jst.getUTCMinutes())}`;
+    return `${dateText} ${timeText} ${sanitizeDriveMemo(memo)}.json`;
+  }
+  var SNAPSHOT_FILE_NAME_PATTERN = /^(\d{4})-(\d{2})-(\d{2}) (\d{2})(\d{2}) (.+)\.json$/;
+  function parseSnapshotFileName(fileName) {
+    const m = SNAPSHOT_FILE_NAME_PATTERN.exec(fileName);
+    if (!m)
+      return null;
+    const [, year, month, day, hour, minute, memo] = m;
+    const mo = Number(month);
+    const d = Number(day);
+    const h = Number(hour);
+    const mi = Number(minute);
+    if (mo < 1 || mo > 12)
+      return null;
+    if (d < 1 || d > 31)
+      return null;
+    if (h > 23 || mi > 59)
+      return null;
+    return {
+      dateText: `${year}-${month}-${day}`,
+      timeText: `${hour}${minute}`,
+      memo
+    };
+  }
+  function isValidSnapshotFileName(fileName) {
+    if (typeof fileName !== "string")
+      return false;
+    if (!/^\d{4}-\d{2}-\d{2} \d{4} .+\.json$/.test(fileName))
+      return false;
+    if (fileName.includes("/") || fileName.includes("\\"))
+      return false;
+    if (fileName.includes(".."))
+      return false;
+    return true;
+  }
+  function resolveStartupSource(args) {
+    const { server, localExists, baseUpdatedAt } = args;
+    if (server === null && !localExists)
+      return "fresh";
+    if (server !== null && !localExists)
+      return "server";
+    if (server === null && localExists)
+      return "local";
+    if (server !== null && server.meta.updatedAt === baseUpdatedAt) {
+      return "local";
+    }
+    return "choice";
+  }
+
   // ../../ts-spaces/smart-timetable/server/src/validation.ts
   var INPUT_LIMITS = {
     teachers: 5000,
@@ -4157,7 +4272,7 @@ ${subT}` + specialMark(l);
     maxFileBytes: 16 * 1024 * 1024,
     maxBase64Chars: Math.ceil(16 * 1024 * 1024 / 3) * 4
   };
-  function isPlainObject9(v) {
+  function isPlainObject10(v) {
     return typeof v === "object" && v !== null && !Array.isArray(v);
   }
   function checkNumeric(value, label, max) {
@@ -4206,7 +4321,7 @@ ${subT}` + specialMark(l);
         }
         for (const item of v)
           stack.push({ v: item, depth: depth + 1 });
-      } else if (isPlainObject9(v)) {
+      } else if (isPlainObject10(v)) {
         const keys = Object.keys(v);
         if (keys.length > INPUT_LIMITS.maxObjectKeys) {
           return `${label}内の項目数が多すぎます`;
@@ -4229,13 +4344,13 @@ ${subT}` + specialMark(l);
     if (value.length > max)
       return `${label}の件数（${value.length}）が上限（${max}）を超えています`;
     for (const item of value) {
-      if (!isPlainObject9(item))
+      if (!isPlainObject10(item))
         return `${label}の中身の形式が不正です`;
     }
     return null;
   }
   function validateStateInput(state) {
-    if (!isPlainObject9(state))
+    if (!isPlainObject10(state))
       return "設定データの形式が不正です";
     let err;
     if (err = checkStructure(state, "設定データ"))
@@ -4249,7 +4364,7 @@ ${subT}` + specialMark(l);
     if (err = checkObjectArray(state.specialBlocks, "特殊授業データ", INPUT_LIMITS.specialBlocks))
       return err;
     if (state.grades !== undefined && state.grades !== null) {
-      if (!isPlainObject9(state.grades))
+      if (!isPlainObject10(state.grades))
         return "学年・クラス数データの形式が不正です";
       const keys = Object.keys(state.grades);
       if (keys.length > INPUT_LIMITS.gradeKeys)
@@ -4260,14 +4375,14 @@ ${subT}` + specialMark(l);
       }
     }
     if (state.periods !== undefined && state.periods !== null) {
-      if (!isPlainObject9(state.periods))
+      if (!isPlainObject10(state.periods))
         return "時限数データの形式が不正です";
       const gradeKeys = Object.keys(state.periods);
       if (gradeKeys.length > INPUT_LIMITS.gradeKeys)
         return "学年の数が上限を超えています";
       for (const g of gradeKeys) {
         const byDay = state.periods[g];
-        if (!isPlainObject9(byDay))
+        if (!isPlainObject10(byDay))
           return "時限数データの形式が不正です";
         const dayKeys = Object.keys(byDay);
         if (dayKeys.length > INPUT_LIMITS.dayKeys)
@@ -4281,7 +4396,7 @@ ${subT}` + specialMark(l);
     if (Array.isArray(state.subjects)) {
       for (const sub of state.subjects) {
         if (sub.stdHours !== undefined && sub.stdHours !== null) {
-          if (!isPlainObject9(sub.stdHours))
+          if (!isPlainObject10(sub.stdHours))
             return "教科の標準時数データの形式が不正です";
           for (const g of Object.keys(sub.stdHours)) {
             if (err = checkNumeric(sub.stdHours[g], "教科の標準時数", INPUT_LIMITS.stdHours))
@@ -4309,7 +4424,7 @@ ${subT}` + specialMark(l);
           }
         }
         if (b.classTeachers !== undefined && b.classTeachers !== null) {
-          if (!isPlainObject9(b.classTeachers))
+          if (!isPlainObject10(b.classTeachers))
             return "学年一斉のクラス別担当形式が不正です";
           if (Object.keys(b.classTeachers).length > INPUT_LIMITS.targets)
             return "学年一斉のクラス別担当数が上限を超えています";
@@ -4323,22 +4438,22 @@ ${subT}` + specialMark(l);
       }
     }
     if (state.classAssignments !== undefined && state.classAssignments !== null) {
-      if (!isPlainObject9(state.classAssignments))
+      if (!isPlainObject10(state.classAssignments))
         return "クラス担当データの形式が不正です";
       const classKeys = Object.keys(state.classAssignments);
       if (classKeys.length > INPUT_LIMITS.classes)
         return "クラス数が上限を超えています";
       for (const cls of classKeys) {
         const data = state.classAssignments[cls];
-        if (!isPlainObject9(data))
+        if (!isPlainObject10(data))
           return "クラス担当データの形式が不正です";
         if (data.overrides === undefined || data.overrides === null)
           continue;
-        if (!isPlainObject9(data.overrides))
+        if (!isPlainObject10(data.overrides))
           return "クラス担当の詳細データ形式が不正です";
         for (const sid of Object.keys(data.overrides)) {
           const ovr = data.overrides[sid];
-          if (!isPlainObject9(ovr))
+          if (!isPlainObject10(ovr))
             return "クラス担当の詳細データ形式が不正です";
           if (ovr.allocations !== undefined && ovr.allocations !== null) {
             if (err = checkObjectArray(ovr.allocations, "担当分担データ", INPUT_LIMITS.allocations))
@@ -4358,20 +4473,20 @@ ${subT}` + specialMark(l);
       }
     }
     if (state.globalBlocks !== undefined && state.globalBlocks !== null) {
-      if (!isPlainObject9(state.globalBlocks))
+      if (!isPlainObject10(state.globalBlocks))
         return "全校不可枠データの形式が不正です";
       if (Object.keys(state.globalBlocks).length > INPUT_LIMITS.globalBlocks) {
         return "全校不可枠の数が上限を超えています";
       }
     }
     if (state.advancedRules !== undefined && state.advancedRules !== null) {
-      if (!isPlainObject9(state.advancedRules))
+      if (!isPlainObject10(state.advancedRules))
         return "配置ルールデータの形式が不正です";
     }
     return null;
   }
   function checkLesson(lesson) {
-    if (!isPlainObject9(lesson))
+    if (!isPlainObject10(lesson))
       return "授業データの形式が不正です";
     const err = checkNumeric(lesson.length, "授業の長さ", INPUT_LIMITS.lessonLength);
     if (err)
@@ -4391,7 +4506,7 @@ ${subT}` + specialMark(l);
   function validateScheduleInput(schedule, label) {
     if (schedule === undefined || schedule === null)
       return null;
-    if (!isPlainObject9(schedule))
+    if (!isPlainObject10(schedule))
       return `${label}の形式が不正です`;
     let err;
     if (err = checkStructure(schedule, label))
@@ -4403,7 +4518,7 @@ ${subT}` + specialMark(l);
       }
       for (const patternId of keys) {
         const grid = schedule[patternId];
-        if (!isPlainObject9(grid))
+        if (!isPlainObject10(grid))
           return `${label}の形式が不正です`;
         const gridErr = validateScheduleGrid(grid, label);
         if (gridErr)
@@ -4420,7 +4535,7 @@ ${subT}` + specialMark(l);
       return `${label}の曜日の数が上限を超えています`;
     for (const d of dayKeys) {
       const byPeriod = schedule[d];
-      if (!isPlainObject9(byPeriod))
+      if (!isPlainObject10(byPeriod))
         return `${label}の形式が不正です`;
       const periodKeys = Object.keys(byPeriod);
       if (periodKeys.length > INPUT_LIMITS.periodKeys)
@@ -4466,11 +4581,11 @@ ${subT}` + specialMark(l);
     if (err)
       return err;
     if (input.options !== undefined && input.options !== null) {
-      if (!isPlainObject9(input.options))
+      if (!isPlainObject10(input.options))
         return "出力オプションの形式が不正です";
       for (const group of ["pdf", "spreadsheet"]) {
         const v = input.options[group];
-        if (v !== undefined && v !== null && !isPlainObject9(v)) {
+        if (v !== undefined && v !== null && !isPlainObject10(v)) {
           return "出力オプションの形式が不正です";
         }
       }
@@ -4497,6 +4612,65 @@ ${subT}` + specialMark(l);
   function validateImportInput(input) {
     return validateFileBase64(input.fileBase64) || validateStateInput(input.state);
   }
+  var DRIVE_LIMITS = {
+    maxEnvelopeBytes: 8 * 1024 * 1024,
+    maxDeviceIdLength: 64,
+    maxAppVersionLength: 32,
+    maxMemoLength: 100
+  };
+  var ISO_DATE_TIME_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+  function jsonByteLength(value) {
+    const text = JSON.stringify(value) ?? "";
+    if (typeof TextEncoder !== "undefined") {
+      return new TextEncoder().encode(text).length;
+    }
+    return text.length;
+  }
+  function validateDriveEnvelope(envelope) {
+    if (!isPlainObject10(envelope))
+      return "自動保存データの形式が不正です";
+    if (!isPlainObject10(envelope.data))
+      return "自動保存データの中身の形式が不正です";
+    if (!isPlainObject10(envelope.meta))
+      return "自動保存データの更新情報の形式が不正です";
+    const { updatedAt, deviceId, appVersion } = envelope.meta;
+    if (typeof updatedAt !== "string" || !ISO_DATE_TIME_PATTERN.test(updatedAt)) {
+      return "自動保存データの更新日時の形式が不正です";
+    }
+    if (Number.isNaN(Date.parse(updatedAt))) {
+      return "自動保存データの更新日時が不正です";
+    }
+    if (typeof deviceId !== "string" || deviceId.length < 1 || deviceId.length > DRIVE_LIMITS.maxDeviceIdLength) {
+      return `端末IDは1〜${DRIVE_LIMITS.maxDeviceIdLength}文字の文字列で指定してください`;
+    }
+    if (typeof appVersion !== "string" || appVersion.length < 1 || appVersion.length > DRIVE_LIMITS.maxAppVersionLength) {
+      return `アプリの版数は1〜${DRIVE_LIMITS.maxAppVersionLength}文字の文字列で指定してください`;
+    }
+    if (jsonByteLength(envelope) > DRIVE_LIMITS.maxEnvelopeBytes) {
+      return `自動保存データが大きすぎます（上限 ${Math.floor(DRIVE_LIMITS.maxEnvelopeBytes / (1024 * 1024))}MB）`;
+    }
+    return null;
+  }
+  function validateDriveSnapshotName(fileName) {
+    if (typeof fileName !== "string" || fileName.length === 0) {
+      return "引き継ぎ保存のファイル名がありません";
+    }
+    if (!/^\d{4}-\d{2}-\d{2} \d{4} .+\.json$/.test(fileName)) {
+      return "引き継ぎ保存のファイル名の形式が不正です";
+    }
+    if (fileName.includes("/") || fileName.includes("\\") || fileName.includes("..")) {
+      return "引き継ぎ保存のファイル名に使用できない文字があります";
+    }
+    return null;
+  }
+  function validateDriveMemo(memo) {
+    if (typeof memo !== "string")
+      return "メモの形式が不正です";
+    if (memo.length > DRIVE_LIMITS.maxMemoLength) {
+      return `メモは${DRIVE_LIMITS.maxMemoLength}文字以内で入力してください`;
+    }
+    return null;
+  }
 
   // build/server-entry.ts
   globalThis.__TT = {
@@ -4507,6 +4681,22 @@ ${subT}` + specialMark(l);
     validateExportInput,
     validateGenerateInput,
     validateImportInput,
-    buildHokyoLinkDataFromState
+    buildHokyoLinkDataFromState,
+    driveSync: {
+      buildDriveEnvelope,
+      parseDriveEnvelope,
+      checkDriveConflict,
+      shouldDriveSave,
+      driveSaveDelayMs,
+      buildSnapshotFileName,
+      parseSnapshotFileName,
+      isValidSnapshotFileName,
+      resolveStartupSource,
+      sanitizeDriveMemo
+    },
+    DRIVE_LIMITS,
+    validateDriveEnvelope,
+    validateDriveSnapshotName,
+    validateDriveMemo
   };
 })();
